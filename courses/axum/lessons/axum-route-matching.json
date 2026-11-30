@@ -1,0 +1,84 @@
+{
+  "id": "axum-route-matching",
+  "parentID": "axum-routing",
+  "order": 2,
+  "title": "How Captures and Wildcards Match a Path",
+  "concept": "Static segments beat captures, captures beat wildcards, then the method decides",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Model the router's matching rules in plain Rust: captures, wildcards, static priority, HEAD and the 404 or 405 split.",
+    "rule": "Pick the most specific pattern that matches the path, then check the method: no pattern is 404, a pattern without the method is 405.",
+    "explanation": "Axum hands path matching to the matchit crate. A pattern is split into segments at `/`. A literal segment must be equal to the request segment, byte for byte and case-sensitive. `{name}` captures exactly one non-empty segment, so /tasks/ does not match /tasks/{id}. `{*name}` is a wildcard: it must be the last segment and captures the rest of the path, slashes included, but at least one character. The query string is not part of the path.\n\nSeveral patterns can match one path. Registering /tasks/{id} and /tasks/new is allowed, and /tasks/new goes to the static route whatever the registration order: at the first segment where patterns differ, a literal beats a capture and a capture beats a wildcard. Two patterns that differ only in a capture name, such as /a/{id} and /a/{name}, are a conflict, and the router panics while it is built.\n\nMethod resolution happens after path matching. Once a pattern wins, only its methods count, even if a less specific pattern has the requested method: POST /tasks/new is 405 when the static route has only GET. HEAD is served by a GET route.\n\nCaptures are matched raw. The `Path` extractor percent-decodes them afterwards, so /users/ann%20lee/tasks/3 reaches the handler as ann lee, while a capture that decodes to invalid UTF-8, such as %FF, is rejected with 400 before the handler runs. Your function returns raw captures, like the router does.\n\nThis lab is std-only and graded on the phone, with no Axum dependency and no two-minute build. Its twelve cases were cross-checked on desktop against a real Axum 0.8.9 Router built from the same route table, and Axum agreed with every expected status and capture list.\n\nThe compiler lab is independent of the reading question. Edit solution.rs; the app supplies a separate caller with normal, boundary and adversarial inputs. A successful unchanged demonstration does not prove your implementation.",
+    "exampleCode": "/// Matches one pattern such as \"/tasks/{id}\" against a path.\n/// Literal segments must be equal; a {name} segment captures one\n/// non-empty segment. Returns the captures in order.\nfn capture(pattern: &str, path: &str) -> Option<Vec<(String, String)>> {\n    let pattern: Vec<&str> = pattern.split('/').collect();\n    let path: Vec<&str> = path.split('/').collect();\n    if pattern.len() != path.len() {\n        return None;\n    }\n    let mut found = Vec::new();\n    for (want, got) in pattern.iter().zip(&path) {\n        match want.strip_prefix('{').and_then(|w| w.strip_suffix('}')) {\n            Some(name) if !got.is_empty() => found.push((name.to_owned(), got.to_string())),\n            Some(_) => return None,\n            None if want == got => {}\n            None => return None,\n        }\n    }\n    Some(found)\n}\n\nfn main() {\n    let id = vec![(\"id\".to_owned(), \"42\".to_owned())];\n    assert_eq!(capture(\"/tasks/{id}\", \"/tasks/42\"), Some(id));\n    assert_eq!(capture(\"/tasks/{id}\", \"/tasks/\"), None);\n    assert_eq!(capture(\"/tasks/{id}\", \"/tasks/42/notes\"), None);\n    assert_eq!(capture(\"/tasks\", \"/tasks\"), Some(Vec::new()));\n    println!(\"single-pattern capture works\");\n}\n",
+    "exampleCaption": "One pattern matched against one path: literal segments compare, captures collect name and value, and counts must agree.",
+    "practiceCode": "pub fn resolve(routes: &[(&str, &str)], method: &str, path: &str) -> (u16, Vec<(String, String)>) {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "Implement `resolve(routes, method, path)` in solution.rs. Routes are (method, pattern) pairs. Drop the query string. Literal segments must be equal, `{name}` captures one non-empty segment, and a final `{*name}` captures the non-empty rest, slashes included. Prefer the most specific match: at the first differing segment a literal beats a capture, which beats a wildcard. Return (200, captures in order) when the winning pattern has the method (HEAD counts as GET), (405, empty) when it does not, and (404, empty) when nothing matches.",
+    "success": "The separate caller accepts your `resolve` and rejects the unchanged TODO, a first-match implementation and a printed success message.",
+    "question": "Routes GET /tasks/{id} and GET /tasks/new are both registered. Which one handles GET /tasks/new?",
+    "answers": [
+      "Whichever was registered first",
+      "/tasks/new, because a static segment beats a capture",
+      "Neither: Axum answers 409 because the request is ambiguous"
+    ],
+    "correctAnswer": 1,
+    "feedback": "Matching prefers the most specific segment: literal over capture over wildcard, independent of registration order.",
+    "recall": [
+      {
+        "question": "With /files/{*path} registered, what do GET /files/docs/a.txt and GET /files/ return in Axum 0.8?",
+        "answer": "The first matches with path = docs/a.txt: a wildcard captures the rest of the path, slashes included. /files/ is 404 because a wildcard must capture at least one character."
+      },
+      {
+        "question": "Why does /users/ann%20lee/tasks/3 reach the handler as ann lee, while /names/%FF is rejected?",
+        "answer": "Routing matches the raw path; the `Path` extractor percent-decodes each capture afterwards. %20 decodes to a space. %FF is not valid UTF-8, so `Path<String>` rejects the request with 400 before the handler runs."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Routes are tried in registration order and the first match wins.",
+    "correction": "Axum's router chooses the most specific match: literal segments beat captures, which beat wildcards, whatever the order of `route` calls.",
+    "traceSteps": [
+      {
+        "title": "Normalise",
+        "detail": "Split off the query string and compare the path segment by segment; trailing slashes and case are significant."
+      },
+      {
+        "title": "Choose",
+        "detail": "Among matching patterns, rank segments literal, capture, wildcard and keep the most specific pattern."
+      },
+      {
+        "title": "Method",
+        "detail": "Return 200 with captures if the winner has the method or HEAD maps to GET, 405 if it does not, and 404 if nothing matched."
+      }
+    ],
+    "transferChallenge": "Add a case to your own copy of the harness where /tasks/{id}/notes and /tasks/{*rest} both exist, predict which one wins for /tasks/7/notes and for /tasks/7/files/a, and explain the ranking for each.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Methods, 405 and the Fallback 404",
+        "concept": "Chain methods on one path; send unmatched paths to an explicit fallback"
+      },
+      {
+        "direction": "next",
+        "title": "Typed Path, Body and Query Extractors",
+        "concept": "Extractors parse the request before the handler body runs"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "matchit 0.8 routing rules",
+      "url": "https://docs.rs/matchit/0.8.4/matchit/"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-route-matching.png",
+    "alt": "Diagram for How Captures and Wildcards Match a Path: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "One pattern matched against one path: literal segments compare, captures collect name and value, and counts must agree."
+  },
+  "contentDigest": "795ff07ccfb75b7538f3b71ebbb5b5e5ce10206de478bab024e161e49e6baac9"
+}

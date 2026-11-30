@@ -1,0 +1,84 @@
+{
+  "id": "axum-oneshot-tests",
+  "parentID": "axum-service",
+  "order": 1,
+  "title": "Test Handlers In Memory with cargo test",
+  "concept": "Request::builder, oneshot, to_bytes and a hand-built runtime in tests",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Write the request helper that both `main` and the unit tests use, and run real libtest tests against the Router with `cargo test`.",
+    "rule": "Test the HTTP contract through the Router: build a Request, send it with oneshot and assert the status and body.",
+    "explanation": "Testing through the Router checks what a client sees: routing, method matching, extraction, rejections and `IntoResponse`. Calling a handler function directly skips all of that. A wrong path pattern, a missing `with_state`, a 400 rejection or a 405 never shows up in such a test. The helper in this lab is the same `send` used throughout the course, and here you write it yourself. Build a request with `Request::builder()`, the method, the URI and `Body::from(text)`. Send it with `app.clone().oneshot(request).await`. Read `status()`, then collect the body with `to_bytes(body, 64 * 1024)`; the limit protects the test from an unbounded body.\n\n`#[tokio::test]` is a macro from Tokio's macros feature, which this profile does not enable. The lab's `run` helper builds a current-thread runtime and calls `block_on`, so a plain `#[test]` function can drive async code. Each test builds its own `app(Notes::default())`. libtest may run tests in any order, and on desktop in parallel threads, so tests must not share state. When you need many requests through one service without cloning, `ServiceExt::ready` followed by `call` is the alternative to `oneshot`.\n\nOn the phone, `cargo test` runs real libtest for the selected entry, here src/main.rs. Integration tests in a tests/ directory, dev-dependencies and doctests are outside the terminal profile, so the tests live in a `#[cfg(test)] mod tests` next to the code. `cargo test read` runs only tests whose names contain read, which is handy while you fix one case.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test read` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    http::{Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nfn app() -> Router {\n    Router::new().route(\"/version\", get(|| async { \"1.0.0\" }))\n}\n\n/// One runtime per call: no #[tokio::test] macro is needed.\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nasync fn get_text(app: Router, uri: &str) -> (StatusCode, String) {\n    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();\n    let response = app.oneshot(request).await.unwrap();\n    let status = response.status();\n    let body = to_bytes(response.into_body(), 1024).await.unwrap();\n    (status, String::from_utf8(body.to_vec()).unwrap())\n}\n\nfn main() {\n    println!(\"{:?}\", run(get_text(app(), \"/version\")));\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn version_is_plain_text() {\n        assert_eq!(\n            run(get_text(app(), \"/version\")),\n            (StatusCode::OK, \"1.0.0\".to_owned())\n        );\n    }\n}\n",
+    "exampleCaption": "One helper sends GET /version through oneshot; main and a plain #[test] both use it with a hand-built runtime.",
+    "practiceCode": "//! Lab: write the in-memory request helper that both main and the\n//! `cargo test` tests use.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::{Path, State},\n    http::{Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse std::sync::{Arc, Mutex};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\ntype Notes = Arc<Mutex<Vec<String>>>;\n\nasync fn count(State(notes): State<Notes>) -> String {\n    notes.lock().unwrap().len().to_string()\n}\n\nasync fn add(State(notes): State<Notes>, text: String) -> (StatusCode, String) {\n    let mut notes = notes.lock().unwrap();\n    notes.push(text);\n    (StatusCode::CREATED, format!(\"note {}\", notes.len()))\n}\n\nasync fn read(State(notes): State<Notes>, Path(n): Path<usize>) -> (StatusCode, String) {\n    match n\n        .checked_sub(1)\n        .and_then(|i| notes.lock().unwrap().get(i).cloned())\n    {\n        Some(text) => (StatusCode::OK, text),\n        None => (StatusCode::NOT_FOUND, format!(\"note {n} not found\")),\n    }\n}\n\n/// The application under test. It is complete; the lab is `send`.\nfn app(notes: Notes) -> Router {\n    Router::new()\n        .route(\"/notes\", get(count).post(add))\n        .route(\"/notes/{n}\", get(read))\n        .with_state(notes)\n}\n\n/// Builds a request from method, URI and body text, sends it through a\n/// clone of the router with `oneshot`, and returns status and body text.\nasync fn send(app: &Router, method: &str, uri: &str, body: &str) -> (StatusCode, String) {\n    // TODO: Request::builder() with method, uri and Body::from(body),\n    // app.clone().oneshot(request).await, then read the status and\n    // collect the body with to_bytes(.., 64 * 1024).\n    todo!(\"send one in-memory request\")\n}\n\n/// `#[tokio::test]` needs Tokio's macros feature; this profile builds the\n/// current-thread runtime by hand instead.\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    let app = app(Notes::default());\n    run(async {\n        let steps = [\n            (\"GET\", \"/notes\", \"\", StatusCode::OK, \"0\"),\n            (\"POST\", \"/notes\", \"buy milk\", StatusCode::CREATED, \"note 1\"),\n            (\"POST\", \"/notes\", \"call Ana\", StatusCode::CREATED, \"note 2\"),\n            (\"GET\", \"/notes/2\", \"\", StatusCode::OK, \"call Ana\"),\n            (\n                \"GET\",\n                \"/notes/3\",\n                \"\",\n                StatusCode::NOT_FOUND,\n                \"note 3 not found\",\n            ),\n            (\n                \"GET\",\n                \"/notes/0\",\n                \"\",\n                StatusCode::NOT_FOUND,\n                \"note 0 not found\",\n            ),\n            (\"GET\", \"/notes\", \"\", StatusCode::OK, \"2\"),\n        ];\n        for (method, uri, body, status, text) in steps {\n            let actual = send(&app, method, uri, body).await;\n            assert_eq!(actual, (status, text.to_owned()), \"{method} {uri}\");\n            println!(\"{method} {uri} -> {} {}\", actual.0, actual.1);\n        }\n    });\n    println!(\"axum-oneshot-tests: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn empty_store_counts_zero() {\n        let actual = run(send(&app(Notes::default()), \"GET\", \"/notes\", \"\"));\n        assert_eq!(actual, (StatusCode::OK, \"0\".to_owned()));\n    }\n\n    #[test]\n    fn post_then_read_back() {\n        let app = app(Notes::default());\n        run(async {\n            assert_eq!(\n                send(&app, \"POST\", \"/notes\", \"hello\").await.0,\n                StatusCode::CREATED\n            );\n            assert_eq!(send(&app, \"GET\", \"/notes/1\", \"\").await.1, \"hello\");\n        });\n    }\n\n    #[test]\n    fn unknown_note_is_404() {\n        let (status, _) = run(send(&app(Notes::default()), \"GET\", \"/notes/7\", \"\"));\n        assert_eq!(status, StatusCode::NOT_FOUND);\n    }\n\n    #[test]\n    fn each_test_gets_fresh_state() {\n        // Tests run in any order; nothing leaks from post_then_read_back.\n        let actual = run(send(&app(Notes::default()), \"GET\", \"/notes/1\", \"\"));\n        assert_eq!(actual.0, StatusCode::NOT_FOUND);\n    }\n}\n",
+    "task": "Implement `send(app, method, uri, body)`: build the request with method, URI and `Body::from(body)`, send it through `app.clone().oneshot`, and return the status and the body text collected with `to_bytes(.., 64 * 1024)`. Run until `axum-oneshot-tests: all checks passed`, then run `cargo test` and `cargo test read`.",
+    "success": "The seven-step script passes and `cargo test` reports four passing tests, including the one that proves each test starts from empty state.",
+    "question": "Why does the lab's test module use a `run` helper instead of `#[tokio::test]`?",
+    "answers": [
+      "`#[tokio::test]` comes from Tokio's macros feature, which the phone profile does not enable",
+      "libtest cannot run any code that uses futures",
+      "`#[tokio::test]` only works in integration tests"
+    ],
+    "correctAnswer": 0,
+    "feedback": "The attribute is a procedural macro behind Tokio's macros feature. A hand-built current-thread runtime does the same work in a plain `#[test]`.",
+    "recall": [
+      {
+        "question": "What does a test that calls `read(State(notes), Path(7)).await` directly miss, compared with sending GET /notes/7 through the Router?",
+        "answer": "It skips routing, method matching, extraction and rejections: a wrong path pattern, a missing `with_state`, a 400 for /notes/abc or a 405 are never exercised. Calling through `oneshot` tests the contract a client sees."
+      },
+      {
+        "question": "Why does every test in the lab build its own `app(Notes::default())`?",
+        "answer": "libtest may run tests in any order, and on desktop in parallel threads. Fresh state per test keeps one test's notes from changing another test's expected counts."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Handler functions are best unit-tested by calling them directly with hand-made extractors.",
+    "correction": "Send requests through the Router with `oneshot`, so routing, extraction and response conversion are part of every test.",
+    "traceSteps": [
+      {
+        "title": "Build",
+        "detail": "`Request::builder().method(m).uri(u).body(Body::from(text))` describes exactly one request."
+      },
+      {
+        "title": "Send",
+        "detail": "`app.clone().oneshot(request).await` runs the full Router stack in memory."
+      },
+      {
+        "title": "Assert",
+        "detail": "Compare the status and the `to_bytes` body text, with fresh state in every test."
+      }
+    ],
+    "transferChallenge": "Extend `send` to accept a slice of header pairs, then write a test that sends `content-type: text/plain` and one that sends a 3 MB body and expects 413.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Lab: Tasks with State, Path, 200, 404 and 409",
+        "concept": "Combine State, Path and a body into one consistent task contract"
+      },
+      {
+        "direction": "next",
+        "title": "Middleware with from_fn, layer and route_layer",
+        "concept": "Wrap handlers to add headers or reject requests early"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "tower ServiceExt (oneshot, ready, call)",
+      "url": "https://docs.rs/tower/0.5.2/tower/trait.ServiceExt.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-oneshot-tests.png",
+    "alt": "Diagram for Test Handlers In Memory with cargo test: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "One helper sends GET /version through oneshot; main and a plain #[test] both use it with a hand-built runtime."
+  },
+  "contentDigest": "8540fedcb2fba389b2658cb2cf12be47e459db75bb7b8274deeeed1e20c83ade"
+}

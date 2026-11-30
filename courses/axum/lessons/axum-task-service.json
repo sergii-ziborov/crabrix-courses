@@ -1,0 +1,84 @@
+{
+  "id": "axum-task-service",
+  "parentID": "axum-service",
+  "order": 0,
+  "title": "Lab: Tasks with State, Path, 200, 404 and 409",
+  "concept": "Combine State, Path and a body into one consistent task contract",
+  "minutes": 40,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Build the task service: GET answers 200 or 404, POST creates with 201, replays an identical create with 200 and refuses a different title with 409.",
+    "rule": "Check and change under one lock: a create inserts, recognizes an identical retry, or refuses a conflict without changing stored data.",
+    "explanation": "This lab joins the previous lessons into one service. The state is `Arc<Mutex<HashMap<u32, String>>>`, attached with `with_state`. One route, /tasks/{id}, chains GET and POST. GET extracts `State` and `Path<u32>` and answers 200 with the stored title or 404 with task ID not found. POST extracts `State`, `Path<u32>` and the title as a `String` body, which comes last.\n\nThe create contract follows the retry lesson in Cargo & Real Projects. A client that times out cannot know whether its POST arrived, so it sends the same request again. An identical retry must not fail: if the stored title equals the new one, answer 200 task ID already exists and change nothing. A different title for an existing id is a real conflict: answer 409 Conflict and keep the original. A blank title is invalid input, 400. Only a new id inserts and answers 201. The checks also cover 400 for a non-numeric id, from the `Path` rejection, and 405 for DELETE, from the MethodRouter. At the end `main` asserts that exactly one task is stored, which proves the rejected requests changed nothing.\n\nTake the decision and make the insert while holding one `MutexGuard`. If you looked the id up under one lock and inserted under another, a second request could insert the same id in between, and both clients would believe they had created it. A single guard makes check and insert one step. Nothing interleaves inside a handler on this current-thread runtime, but the same code stays correct on a multi-threaded desktop server. Trim the title before comparing so a trailing newline from a client does not turn a retry into a conflict.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test conflict` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    extract::{Path, State},\n    http::{Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse std::collections::HashMap;\nuse std::sync::{Arc, Mutex};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\ntype Stock = Arc<Mutex<HashMap<String, u32>>>;\n\nasync fn show_stock(State(stock): State<Stock>, Path(item): Path<String>) -> (StatusCode, String) {\n    match stock.lock().unwrap().get(&item) {\n        Some(count) => (StatusCode::OK, format!(\"{item}: {count}\")),\n        None => (StatusCode::NOT_FOUND, format!(\"no item {item}\")),\n    }\n}\n\nfn main() {\n    let stock: Stock = Arc::new(Mutex::new(HashMap::from([(\"apples\".to_owned(), 12)])));\n    let app: Router = Router::new()\n        .route(\"/stock/{item}\", get(show_stock))\n        .with_state(stock);\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for uri in [\"/stock/apples\", \"/stock/pears\"] {\n            let request = Request::builder().uri(uri).body(Body::empty()).unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let status = response.status();\n            let body = to_bytes(response.into_body(), 1024).await.unwrap();\n            println!(\"{uri} -> {status} {}\", String::from_utf8_lossy(&body));\n        }\n    });\n}\n",
+    "exampleCaption": "Shared HashMap state behind a Path capture: a known item answers 200 and an unknown one 404.",
+    "practiceCode": "//! Core lab: a Router with shared State and Path captures that answers\n//! 200, 201, 404 and 409, verified with in-memory requests.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::{Path, State},\n    http::{Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse std::collections::HashMap;\nuse std::sync::{Arc, Mutex};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n/// Task titles by id, shared by every handler call.\ntype Tasks = Arc<Mutex<HashMap<u32, String>>>;\n\n/// GET /tasks/{id}: 200 with the title, or 404.\nasync fn show_task(State(tasks): State<Tasks>, Path(id): Path<u32>) -> (StatusCode, String) {\n    todo!(\"200 with the stored title, or 404 with: task ID not found\")\n}\n\n/// POST /tasks/{id} with the title as the body:\n/// 201 created, 200 for an identical retry, 409 for a different title,\n/// 400 for an empty title. A rejected request never changes the map.\nasync fn create_task(\n    State(tasks): State<Tasks>,\n    Path(id): Path<u32>,\n    title: String,\n) -> (StatusCode, String) {\n    // Trim the title first. Bodies: \"title must not be empty\",\n    // \"task ID already exists\", \"task ID has a different title\",\n    // \"created task ID\".\n    todo!(\"400 empty, 200 identical retry, 409 different title, 201 created\")\n}\n\nfn app(tasks: Tasks) -> Router {\n    Router::new()\n        .route(\"/tasks/{id}\", get(show_task).post(create_task))\n        .with_state(tasks)\n}\n\nasync fn send(app: &Router, method: &str, uri: &str, body: &str) -> (StatusCode, String) {\n    let request = Request::builder()\n        .method(method)\n        .uri(uri)\n        .body(Body::from(body.to_owned()))\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    let tasks = Tasks::default();\n    run(async {\n        let app = app(tasks.clone());\n        let steps = [\n            (\n                \"GET\",\n                \"/tasks/1\",\n                \"\",\n                StatusCode::NOT_FOUND,\n                \"task 1 not found\",\n            ),\n            (\n                \"POST\",\n                \"/tasks/1\",\n                \"write tests\",\n                StatusCode::CREATED,\n                \"created task 1\",\n            ),\n            (\"GET\", \"/tasks/1\", \"\", StatusCode::OK, \"write tests\"),\n            (\n                \"POST\",\n                \"/tasks/1\",\n                \"write tests\",\n                StatusCode::OK,\n                \"task 1 already exists\",\n            ),\n            (\n                \"POST\",\n                \"/tasks/1\",\n                \"ship it\",\n                StatusCode::CONFLICT,\n                \"task 1 has a different title\",\n            ),\n            (\"GET\", \"/tasks/1\", \"\", StatusCode::OK, \"write tests\"),\n            (\n                \"POST\",\n                \"/tasks/2\",\n                \"   \",\n                StatusCode::BAD_REQUEST,\n                \"title must not be empty\",\n            ),\n            (\n                \"GET\",\n                \"/tasks/2\",\n                \"\",\n                StatusCode::NOT_FOUND,\n                \"task 2 not found\",\n            ),\n        ];\n        for (method, uri, body, status, text) in steps {\n            let actual = send(&app, method, uri, body).await;\n            assert_eq!(actual, (status, text.to_owned()), \"{method} {uri} {body:?}\");\n            println!(\"{method} {uri} -> {} {}\", actual.0, actual.1);\n        }\n        let (status, _) = send(&app, \"POST\", \"/tasks/abc\", \"x\").await;\n        assert_eq!(status, StatusCode::BAD_REQUEST, \"non-numeric id\");\n        let (status, _) = send(&app, \"DELETE\", \"/tasks/1\", \"\").await;\n        assert_eq!(\n            status,\n            StatusCode::METHOD_NOT_ALLOWED,\n            \"DELETE is not routed\"\n        );\n    });\n    assert_eq!(tasks.lock().unwrap().len(), 1, \"only task 1 was stored\");\n    println!(\"axum-task-service: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn missing_task_is_404() {\n        let actual = run(send(&app(Tasks::default()), \"GET\", \"/tasks/9\", \"\"));\n        assert_eq!(\n            actual,\n            (StatusCode::NOT_FOUND, \"task 9 not found\".to_owned())\n        );\n    }\n\n    #[test]\n    fn create_then_read_is_201_then_200() {\n        let app = app(Tasks::default());\n        run(async {\n            assert_eq!(\n                send(&app, \"POST\", \"/tasks/4\", \"plan\").await.0,\n                StatusCode::CREATED\n            );\n            assert_eq!(\n                send(&app, \"GET\", \"/tasks/4\", \"\").await,\n                (StatusCode::OK, \"plan\".to_owned())\n            );\n        });\n    }\n\n    #[test]\n    fn conflicting_create_is_409_and_keeps_the_original() {\n        let tasks = Tasks::default();\n        let app = app(tasks.clone());\n        run(async {\n            send(&app, \"POST\", \"/tasks/5\", \"first\").await;\n            assert_eq!(\n                send(&app, \"POST\", \"/tasks/5\", \"second\").await.0,\n                StatusCode::CONFLICT\n            );\n        });\n        assert_eq!(tasks.lock().unwrap()[&5], \"first\");\n    }\n}\n",
+    "task": "Implement `show_task` (200 with the title or 404 `task ID not found`) and `create_task` (trim the title; 400 `title must not be empty`; 200 `task ID already exists` for an identical retry; 409 `task ID has a different title`; otherwise insert and 201 `created task ID`). Keep the decision and the insert under one lock. Run until `axum-task-service: all checks passed`, then run `cargo test conflict`.",
+    "success": "The eight-step script, the 400 and 405 checks and the final one-task assertion pass, and `cargo test` reports three passing tests.",
+    "question": "Task 1 is stored with the title write tests. POST /tasks/1 arrives with the body ship it. What should happen?",
+    "answers": [
+      "Overwrite the title and answer 201",
+      "Answer 404, because that title is unknown",
+      "Answer 409 Conflict and keep write tests"
+    ],
+    "correctAnswer": 2,
+    "feedback": "A different title for an existing id is a conflict. Refuse it with 409 and leave the stored task unchanged; only an identical retry gets 200.",
+    "recall": [
+      {
+        "question": "Why does the lab check and insert while holding one `MutexGuard`, instead of checking under one lock and inserting under another?",
+        "answer": "Between two separate locks another request could insert the same id, so both creates would believe they had won. One guard makes check and insert a single step, which stays correct on a multi-threaded desktop server too."
+      },
+      {
+        "question": "Which responses in the task contract must leave the stored map unchanged?",
+        "answer": "All except the first successful create: 404 reads, the 200 identical retry, the 409 conflict, and 400 for a blank title or a non-numeric id. The lab's final assertion checks that exactly one task was stored."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "A repeated POST with the same id should always fail, and a different body should simply overwrite.",
+    "correction": "An identical retry is answered as success without a second effect, and a different body is a 409 conflict that leaves the original intact.",
+    "traceSteps": [
+      {
+        "title": "Extract",
+        "detail": "`State`, `Path<u32>` and the `String` body arrive in that order; a bad id is a 400 before the handler runs."
+      },
+      {
+        "title": "Decide under one lock",
+        "detail": "Missing id inserts with 201, the same title answers 200, and a different title answers 409."
+      },
+      {
+        "title": "Prove no side effects",
+        "detail": "Later GETs still return the first title, and the map holds exactly one task."
+      }
+    ],
+    "transferChallenge": "Add DELETE /tasks/{id} answering 204 when a task existed and 404 otherwise, then decide and test what an identical DELETE retry should return in your contract.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Errors That Become Responses",
+        "concept": "One error enum, one IntoResponse impl, and the ? operator in handlers"
+      },
+      {
+        "direction": "next",
+        "title": "Test Handlers In Memory with cargo test",
+        "concept": "Request::builder, oneshot, to_bytes and a hand-built runtime in tests"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "RFC 9110: 409 Conflict",
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-409-conflict"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-task-service.png",
+    "alt": "Diagram for Lab: Tasks with State, Path, 200, 404 and 409: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Shared HashMap state behind a Path capture: a known item answers 200 and an unknown one 404."
+  },
+  "contentDigest": "1446516cbf66e7e5644074e63338ecd3d9156cf956b2fbf5d725aec2356190cf"
+}
