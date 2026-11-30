@@ -29,6 +29,22 @@ The [Constellation Generator 1.0.4 verification](https://github.com/sergii-zibor
 
 The corrected Printing Values graphic has an editable SVG source at `artwork/print-formatting.svg`; `courses/basics/media/print-formatting.png` is its packaged raster export.
 
+## Tokio, SQLite and Axum — 30 November 2026
+
+Three practical courses for building your own app, each with labs that run on the phone.
+**Tokio in Practice** (12 lessons) is built around one lab: a producer faster than its
+consumer. You bound the queue, measure where the producer waits, then stop the worker
+without losing an accepted message. Each primitive is introduced when that lab needs it.
+**SQLite for Your App** (11 lessons) adds graded labs for migrating a schema from v1 to v2
+without losing rows, and for choosing a composite index and reading the change in
+`EXPLAIN QUERY PLAN`. **Axum: Routers, State and Extractors** (11 lessons) builds a
+`Router` with `State` and `Path` and checks 200, 404 and 409 responses with in-memory
+requests. Cargo labs use the dependency set measured on device, include `cargo test`
+tests, and mark what runs only on desktop.
+[Tokio](editorial/tokio_sqlite_axum_20261130/tokio/SPEC.md) ·
+[SQLite](editorial/tokio_sqlite_axum_20261130/sqlite/SPEC.md) ·
+[Axum](editorial/tokio_sqlite_axum_20261130/axum/SPEC.md).
+
 ## Language bridges — 23 November 2026
 
 **Rust for C Developers** and **Rust for Node.js Developers** (17 lessons each) show

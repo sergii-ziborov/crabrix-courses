@@ -223,7 +223,7 @@ def main() -> None:
                 count += 1
     lessons = [json.loads(path.read_text()) for path in ROOT.glob("*/lessons/*.json")]
     academy = [path for path in ROOT.glob("*/lessons/*.json") if not path.parts[-3].startswith("rust-for-")]
-    if len(academy) != 799 or any(not lesson.get("illustration") for lesson in lessons):
+    if len(academy) != 833 or any(not lesson.get("illustration") for lesson in lessons):
         raise ValueError("Academy illustration coverage is incomplete")
     print(f"Filled {count} missing illustrations; refreshed {refreshed}; covered {len(lessons)} lessons")
 
