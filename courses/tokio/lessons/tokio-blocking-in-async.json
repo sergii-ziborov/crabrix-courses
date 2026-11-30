@@ -1,0 +1,79 @@
+{
+  "concept": "Cooperative scheduling, heartbeat traces, chunked work with yield_now, desktop spawn_blocking",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Cancel-safe primitives, unsafe compositions, and state kept outside the future",
+        "direction": "previous",
+        "title": "What a Dropped Future Loses"
+      },
+      {
+        "concept": "An actor task, a reply channel per request, and the three ways a call can fail",
+        "direction": "next",
+        "title": "Request and Response with oneshot"
+      }
+    ],
+    "correction": "Tokio cannot preempt code between awaits. A task must reach an `.await` that waits, or the work must run somewhere else.",
+    "misconception": "Tokio will interrupt a long-running task so other tasks still get time.",
+    "traceSteps": [
+      {
+        "detail": "A spawned task adds 1 and yields in a loop; main yields once so it starts.",
+        "title": "Heartbeat"
+      },
+      {
+        "detail": "`checksum_blocking` folds 40,000 values in one poll; the heartbeat count does not change.",
+        "title": "Blocking run"
+      },
+      {
+        "detail": "`checksum_cooperatively` folds 2,000 values, yields, and the heartbeat ticks once per chunk.",
+        "title": "Cooperative run"
+      },
+      {
+        "detail": "Both checksums are equal; ticks went from 0 to 20 without changing the result.",
+        "title": "Compare"
+      }
+    ],
+    "transferChallenge": "Run with `CHUNK` set to 500, 2_000 and 10_000 and record the heartbeat ticks. Explain the trade-off between total work time and how soon a waiting stop signal would be noticed."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-blocking-in-async",
+  "illustration": {
+    "alt": "Diagram for Blocking Code Stalls a Current-Thread Runtime: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The heartbeat gets no turn while the loop runs and one turn per `yield_now` afterwards.",
+    "path": "media/tokio-blocking-in-async.png"
+  },
+  "minutes": 22,
+  "order": 2,
+  "parentID": "tokio-stopping",
+  "title": "Blocking Code Stalls a Current-Thread Runtime",
+  "writing": {
+    "answers": [
+      "It runs normally on another thread",
+      "Tokio preempts the loop every few milliseconds",
+      "It gets no turns until the loop ends, because only an `.await` that waits gives the thread back",
+      "Tokio moves the loop to `spawn_blocking` automatically"
+    ],
+    "correctAnswer": 2,
+    "exampleCaption": "The heartbeat gets no turn while the loop runs and one turn per `yield_now` afterwards.",
+    "exampleCode": "use std::sync::Arc;\nuse std::sync::atomic::{AtomicUsize, Ordering};\nuse tokio::runtime::Builder;\nuse tokio::task::yield_now;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let ticks = Arc::new(AtomicUsize::new(0));\n        let beat = ticks.clone();\n        tokio::spawn(async move {\n            loop {\n                beat.fetch_add(1, Ordering::SeqCst);\n                yield_now().await;\n            }\n        });\n        yield_now().await;\n        let start = ticks.load(Ordering::SeqCst);\n        let sum: u64 = (0..50_000u64).sum(); // no await: nobody else runs\n        let after_loop = ticks.load(Ordering::SeqCst);\n        for _ in 0..5 {\n            yield_now().await; // five cooperative pauses\n        }\n        let after_yields = ticks.load(Ordering::SeqCst);\n        println!(\"sum {sum}: ticks during loop {}, during yields {}\",\n            after_loop - start, after_yields - after_loop);\n    });\n}\n",
+    "explanation": "Async scheduling is cooperative. A task gives the thread back only at an `.await` that returns `Pending`; everything between two awaits runs without interruption. On a current-thread runtime there is one thread, so a long CPU loop, a blocking standard-library call (`std::thread::sleep`, synchronous file or network I/O, a contended `std::sync::Mutex`) or a busy-wait freezes every task: the consumer does not drain its queue and the worker does not notice the stop signal. Tokio cannot preempt that code. Its cooperative budget only makes Tokio's own resources yield now and then; it cannot interrupt your loop.\n\nYou can measure the freeze. The lab runs a heartbeat task that counts its own turns and yields after each one. While the blocking checksum runs, the counter does not move at all: zero ticks. A flat line in an otherwise steady trace is the signature of a blocked runtime.\n\nOn the device the profile has no native threads, so there is nowhere to move blocking work. Make it cooperative instead: process the input in chunks and call `yield_now().await` between chunks. The total time grows slightly; in exchange every other task gets a turn after every chunk. Size the chunks so one chunk is shorter than the delay you can accept elsewhere. Avoid blocking standard-library calls inside tasks altogether, and do heavy synchronous preparation before entering `block_on` or after it returns.\n\nOn a desktop (not available on the device) you have more tools. `tokio::task::spawn_blocking(move || work())` runs a closure on a separate pool of blocking threads and returns a `JoinHandle`; it suits blocking I/O and short CPU bursts, and a started blocking closure cannot be aborted. `tokio::task::block_in_place` works only on the multi-thread runtime and panics on a current-thread one. For sustained CPU-heavy work, use a dedicated thread pool (for example rayon) or a `std::thread` that sends its result back over a `oneshot`. Use `tokio::time::sleep` instead of `std::thread::sleep`. A multi-thread runtime hides the problem longer, but a worker thread stuck in blocking code still cannot run the tasks queued on it.\n\nThe lab first runs the blocking checksum next to the heartbeat and asserts zero ticks, then runs your cooperative version and asserts the same checksum with at least 19 ticks during 20 chunks. Implement `checksum_cooperatively` with `data.chunks(chunk)`, folding each chunk with `mix` and yielding after it.\n\nTerminal practice: `cargo run` prints both tick counts. Change `CHUNK` to 40_000 (one chunk) and run to see the ticks collapse, then restore it. `cargo test heartbeat` runs the test that checks the heartbeat keeps running.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-blocking-in-async: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "Scheduling is cooperative and there is one thread. The loop must yield, or on a desktop move to `spawn_blocking` or a dedicated thread.",
+    "practiceCode": "let report = tokio::spawn(async move {\n    let mut acc = 0u64;\n    for value in huge_input {\n        acc = acc.wrapping_mul(31).wrapping_add(value);\n    }\n    acc\n});\n// Meanwhile a consumer task should\n// keep draining its queue.",
+    "question": "On a current-thread runtime, one task runs a two-second loop with no `.await`. What happens to a consumer task during those two seconds?",
+    "recall": [
+      {
+        "answer": "It stops: zero ticks for the whole loop, because the heartbeat never gets a turn. A flat stretch in an otherwise steady trace is how a blocked runtime shows up.",
+        "question": "What does a heartbeat task's counter show while a blocking loop runs on a current-thread runtime?"
+      },
+      {
+        "answer": "The device profile has no native threads, so there is no blocking pool to move work to. Split the work into chunks and `yield_now().await` between them so other tasks run after every chunk.",
+        "question": "Why is `spawn_blocking` not the fix on the device, and what is?"
+      }
+    ],
+    "rule": "Never run long work between two awaits on a current-thread runtime: split it into chunks and `yield_now().await` between them.",
+    "success": "Run prints 0 heartbeat ticks for the blocking version, 20 for yours, and `tokio-blocking-in-async: ok`.",
+    "summary": "Code between two awaits runs without interruption. On one thread, a long loop freezes every task; on the device you split it and yield.",
+    "task": "Implement `checksum_cooperatively`: fold each `data.chunks(chunk)` with `mix` and `yield_now().await` after every chunk. Run until it prints `tokio-blocking-in-async: ok`, then run `cargo test`."
+  },
+  "contentDigest": "d7faa181b2a8278431ad5ee1dc4fb0a27b11b643ec925b83a101012af9a9a51c"
+}

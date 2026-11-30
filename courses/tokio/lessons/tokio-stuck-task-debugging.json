@@ -1,0 +1,80 @@
+{
+  "concept": "Event traces, bounded watchdogs, sender counts, and the Crabrix debugger's active poll stack",
+  "depth": {
+    "connections": [
+      {
+        "concept": "An actor task, a reply channel per request, and the three ways a call can fail",
+        "direction": "previous",
+        "title": "Request and Response with oneshot"
+      },
+      {
+        "concept": "#[tokio::main], multi-thread scheduling, select!, time and spawn_blocking",
+        "direction": "next",
+        "title": "The Same Design on a Desktop Runtime"
+      }
+    ],
+    "correction": "The frames are the active poll stack. A suspended task is not polled, so it is absent; traces, counts and breakpoints that stop being hit locate it.",
+    "misconception": "If a task were stuck, the debugger's call frames would show where it is waiting.",
+    "traceSteps": [
+      {
+        "detail": "The watchdog gives the worker 200 turns; it is still running, so `pipeline` returns the stuck report.",
+        "title": "Symptom"
+      },
+      {
+        "detail": "The worker's last event is \"waiting in recv (total 15)\": all five jobs arrived, then it parked.",
+        "title": "Trace"
+      },
+      {
+        "detail": "`strong_count` reports one live sender although main dropped `tx`: the clone inside `Metrics`.",
+        "title": "Count"
+      },
+      {
+        "detail": "`Metrics` holds `tx.downgrade()`; the last strong sender drops, `recv` returns `None`, the worker exits.",
+        "title": "Fix"
+      }
+    ],
+    "transferChallenge": "Introduce a different stuck state: the worker waits for a semaphore permit that `main` holds while it waits for the worker. Add one trace line that would reveal it, and say which count you would print."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-stuck-task-debugging",
+  "illustration": {
+    "alt": "Diagram for Finding a Stuck Task: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A weak sender observes the queue without keeping it open, so the worker sees the channel close once the only strong sender is dropped.",
+    "path": "media/tokio-stuck-task-debugging.png"
+  },
+  "minutes": 25,
+  "order": 1,
+  "parentID": "tokio-production",
+  "title": "Finding a Stuck Task",
+  "writing": {
+    "answers": [
+      "As the top frame, inside Tokio's channel code",
+      "In a separate list of all Tokio tasks",
+      "As a frame marked as waiting",
+      "Nowhere: the frames are the active poll stack, and a suspended future is not being polled"
+    ],
+    "correctAnswer": 3,
+    "exampleCaption": "A weak sender observes the queue without keeping it open, so the worker sees the channel close once the only strong sender is dropped.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::mpsc;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (tx, mut rx) = mpsc::channel::<u32>(4);\n        let observer = tx.downgrade(); // does not keep the queue open\n        let worker = tokio::spawn(async move {\n            let mut n = 0;\n            while let Some(job) = rx.recv().await {\n                println!(\"worker: got {job}\");\n                n += 1;\n            }\n            println!(\"worker: channel closed\");\n            n\n        });\n        for job in 1..=3 {\n            tx.send(job).await.unwrap();\n        }\n        println!(\"strong senders: {}\", tx.strong_count());\n        drop(tx);\n        println!(\"observer can upgrade: {}\", observer.upgrade().is_some());\n        println!(\"worker handled {}\", worker.await.unwrap());\n    });\n}\n",
+    "explanation": "A stuck async program does not crash; it waits. On a current-thread runtime, when every task waits for something that will never happen, `block_on` never returns: no output, no CPU use. In Crabrix the run ends at the execution deadline instead. The usual causes: a channel that never closes because a `Sender` is still alive somewhere (a clone in a struct, a metrics handle, a task that never ends); a `oneshot` that is never answered and never dropped; a task waiting for a permit that it, or its caller, still holds; two tasks awaiting each other. A blocking loop also freezes the runtime, but it burns CPU instead of idling.\n\nMake waiting visible with an event trace. Record a line before every `.await` that can wait (\"worker: waiting in recv\") and after it returns. The last line of each task's trace tells you where that task is parked. Never await forever in a test or a lab: the bounded watchdog `finished_within(&handle, turns)` gives a task a number of scheduler turns and then reports instead of hanging. Report the counts that explain a wait: `Sender::strong_count()` (or `Receiver::sender_strong_count()`), `capacity()`, `Semaphore::available_permits()`, `JoinSet::len()`.\n\nThe Crabrix debugger adds a second view. Debug compiles the same project with source checkpoints. You tap the gutter to set breakpoints, use Continue, Step over, Step into, Step out, Pause and Stop, read the call frames, and inspect locals: primitives, `String`, `Vec`, arrays, `Option` and concrete local structs, with bounded previews (16 fields or elements, four levels, 256 bytes; opaque fields show as not inspected). Async functions are stepped like ordinary ones.\n\nOne detail matters for tasks. The call frames are the active poll stack: a frame is entered when a future is polled and left when that poll returns. A task suspended in `recv().await` is not being polled, so it is not on the stack at all. The debugger answers \"what is running now, with which values\", not \"which tasks exist\": it is not a Tokio task list or a profiler. Tokio's internals and macro expansions are not stepped, generic or moved values can stay opaque, there are no watch expressions, Debug can change timing, a pause expires after 30 minutes, and editing the source stops the session.\n\nApply both views to the lab. Run it: the trace ends with \"worker: waiting in recv (total 15)\" after \"main: producer done, dropped its sender\", and the report says one sender is still alive. With the debugger, set a breakpoint on the line after `rx.recv().await` in `worker` and Continue: it stops five times, with `job` 1 to 5 and `total` growing, and then never again. Set another on the `return Err(...)` line in `pipeline`: the local `senders` is 1, although main dropped `tx`. Something else owns a `Sender`.\n\nFind the owner and fix it. A `WeakSender` (from `tx.downgrade()`) does not keep the channel open: `upgrade()` returns a `Sender` only while a real one is alive. Holding a weak sender in `Metrics`, or dropping the metrics before waiting, lets the worker see `None` and exit. Run until it prints `tokio-stuck-task-debugging: ok`.\n\nTerminal practice: `cargo run` prints the trace; `grep -n \"clone()\" src/main.rs` and `grep -n \"Sender\" src/main.rs` find every handle to the queue. After the fix, `cargo test` passes both tests.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-stuck-task-debugging: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "The debugger shows only futures being polled right now. Find a parked task from the last line of its trace, or from a breakpoint after its await that stops being hit.",
+    "practiceCode": "struct Metrics {\n    queue: mpsc::Sender<u32>,\n}\n\nlet (tx, rx) = mpsc::channel(4);\nlet metrics = Metrics { queue: tx.clone() };\nlet worker = tokio::spawn(worker(rx));\n// ... send jobs ...\ndrop(tx);\nworker.await.unwrap(); // returns?",
+    "question": "In the Crabrix debugger you pause while the worker task is suspended in `rx.recv().await`. Where does the worker appear in the call frames?",
+    "recall": [
+      {
+        "answer": "How many senders are still alive: `strong_count()` on a sender or `sender_strong_count()` on the receiver. Above zero means another handle (a clone in a struct or task) keeps the channel open, so `recv` never returns `None`.",
+        "question": "The trace says the producer dropped its sender, yet the worker still waits in `recv`. What do you check first?"
+      },
+      {
+        "answer": "It does not count as a sender. `upgrade()` returns a real `Sender` only while a strong one exists, so the channel closes when the producers are done.",
+        "code": "let weak = tx.downgrade();\ndrop(tx);\nassert!(weak.upgrade().is_none());",
+        "question": "How does a `WeakSender` let a metrics object watch a queue without keeping it open?"
+      }
+    ],
+    "rule": "Log before every await that can wait, bound every wait you test, and count the handles that keep a resource open.",
+    "success": "The trace ends with \"worker: queue closed, exiting\", Run prints `tokio-stuck-task-debugging: ok total=15`, and both tests pass.",
+    "summary": "A stuck async program does not crash, it waits. Make the waiting visible with traces and counts, then confirm it with breakpoints.",
+    "task": "Run the starter and read its trace and report. Use Debug with a breakpoint after `rx.recv().await` to confirm where the worker waits. Then fix the cause so the worker sees the channel close. Run until it prints `tokio-stuck-task-debugging: ok`, then run `cargo test`."
+  },
+  "contentDigest": "fa6818b78692400555ac22a2df19a73b5fd7710eee071dfac75aa3297368f7ab"
+}

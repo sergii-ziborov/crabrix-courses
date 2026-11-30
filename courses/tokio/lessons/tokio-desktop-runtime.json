@@ -1,0 +1,80 @@
+{
+  "concept": "#[tokio::main], multi-thread scheduling, select!, time and spawn_blocking",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Event traces, bounded watchdogs, sender counts, and the Crabrix debugger's active poll stack",
+        "direction": "previous",
+        "title": "Finding a Stuck Task"
+      },
+      {
+        "concept": "Bounded queue, measured waits, a permit-limited worker, a watch stop and a lossless drain",
+        "direction": "next",
+        "title": "Final Lab: Producer Faster than Consumer"
+      }
+    ],
+    "correction": "Parallelism changes timing, not the design. A bounded queue, a stop signal, close-and-drain and cancel-safe branches are still required.",
+    "misconception": "A multi-thread runtime makes the producer and consumer problem go away.",
+    "traceSteps": [
+      {
+        "detail": "`#[tokio::main]` builds a multi-thread runtime and blocks on the body of `main`.",
+        "title": "Macro"
+      },
+      {
+        "detail": "`biased;` polls `changed()` first, then `recv()`; the losing future is dropped.",
+        "title": "Select"
+      },
+      {
+        "detail": "`sleep` lets the worker drain the queue without busy-waiting on yields.",
+        "title": "Timer"
+      },
+      {
+        "detail": "After the stop branch wins, `close` and the drain loop still account for every job: done 15.",
+        "title": "Drain"
+      }
+    ],
+    "transferChallenge": "Rewrite the final lab's watchdog with `tokio::time::timeout` and its stop with `tokio::signal::ctrl_c()` on paper. Mark every future that can now be dropped by a timer and check that each one is cancel-safe."
+  },
+  "exerciseKind": "planned",
+  "id": "tokio-desktop-runtime",
+  "illustration": {
+    "alt": "Diagram for The Same Design on a Desktop Runtime: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Desktop only: `select!` with `biased;` replaces `next_event`, a timer replaces yields, and the close-and-drain shutdown stays the same.",
+    "path": "media/tokio-desktop-runtime.png"
+  },
+  "minutes": 16,
+  "order": 2,
+  "parentID": "tokio-production",
+  "title": "The Same Design on a Desktop Runtime",
+  "writing": {
+    "answers": [
+      "Exact event orders and wait counts are no longer deterministic, so assert invariants such as no lost message and the queue bound",
+      "Nothing; every interleaving stays identical",
+      "Bounded channels stop applying backpressure",
+      "Semaphores are no longer needed because tasks run in parallel"
+    ],
+    "correctAnswer": 0,
+    "exampleCaption": "Desktop only: `select!` with `biased;` replaces `next_event`, a timer replaces yields, and the close-and-drain shutdown stays the same.",
+    "exampleCode": "// Desktop only: tokio = { version = \"1\", features = [\"full\"] }\nuse std::time::Duration;\nuse tokio::sync::{mpsc, watch};\n\n#[tokio::main]\nasync fn main() {\n    let (tx, mut rx) = mpsc::channel::<u32>(4);\n    let (stop, mut stopped) = watch::channel(false);\n    let worker = tokio::spawn(async move {\n        let mut done = 0;\n        loop {\n            tokio::select! {\n                biased;\n                _ = stopped.changed() => break,\n                Some(job) = rx.recv() => done += job,\n                else => break,\n            }\n        }\n        rx.close();\n        while let Some(job) = rx.recv().await {\n            done += job;\n        }\n        done\n    });\n    for job in 1..=5 {\n        tx.send(job).await.unwrap();\n    }\n    tokio::time::sleep(Duration::from_millis(10)).await;\n    stop.send(true).unwrap();\n    println!(\"done {}\", worker.await.unwrap());\n}\n",
+    "explanation": "This lesson is desktop-only: its example needs `tokio = { version = \"1\", features = [\"full\"] }`, which the device's local Cargo profile does not include. There is no device project; read it, compare it with the labs, and answer the question.\n\nThe device profile is a strict subset of Tokio, so everything you built runs unchanged on a desktop. The full feature set adds `#[tokio::main]` and `#[tokio::test]` (macros), the multi-thread work-stealing runtime (`rt-multi-thread`), `tokio::time` (`sleep`, `timeout`, `interval`), `select!`, `join!` and `try_join!`, `spawn_blocking` backed by real threads, and the `net`, `fs`, `io` and `signal` modules.\n\n`#[tokio::main]` builds a multi-thread runtime by default, with one worker thread per CPU core. Tasks then run in parallel, and a spawned task may start on another worker before `spawn` even returns. The orders you predicted in this course are no longer deterministic: tests should assert invariants (nothing lost, the queue never above its bound, results complete) rather than an exact interleaving. `Send` bounds now matter for real: holding a `std::sync::MutexGuard` or an `Rc` across an `.await` makes the future `!Send`, and `tokio::spawn` rejects it. `#[tokio::test]` uses a current-thread runtime unless you write `flavor = \"multi_thread\"`.\n\n`select!` replaces the hand-written `next_event`. It polls its branches in random order unless the first line is `biased;`, returns the first ready one and drops the others, so every branch must be cancel-safe: exactly the rules from the cancellation lesson. A branch whose pattern does not match (for example `Some(job) = rx.recv()` when `recv` returns `None`) is disabled, and `else` runs when every branch is disabled.\n\nTimers replace the yield-based tools. `tokio::time::timeout(duration, handle)` replaces the turn-counting watchdog, and it drops the future it wraps at the deadline, so cancel safety applies again. `interval` replaces a heartbeat that yields in a loop, and `sleep` replaces both `std::thread::sleep` and busy-waiting. Blocking work goes to `spawn_blocking`, to `block_in_place` on a multi-thread runtime, or to dedicated threads that report back over a `oneshot`.\n\nShutdown keeps the same protocol. `tokio::signal::ctrl_c().await` becomes the event that sends `true` on the `watch` channel; the worker still closes its queue and drains it; `JoinSet::shutdown().await` aborts and awaits whatever must not outlive the program. For observation, the `tracing` crate records structured events with spans per task instead of a printed vector, and tokio-console (with the console-subscriber crate and the `tokio_unstable` cfg) lists live tasks with their poll counts: the task list that the on-device debugger deliberately does not claim to be.",
+    "feedback": "Parallel workers make interleavings vary between runs. The bound, the drain and the accepted-equals-processed contract still hold and are what tests should check.",
+    "practiceCode": "let guard = shared.lock().unwrap();\nlet next = fetch(guard.id).await;\nguard.apply(next);",
+    "question": "You move the final lab to `#[tokio::main]` with the default multi-thread runtime. What must change in how you test it?",
+    "recall": [
+      {
+        "answer": "Branches are polled top to bottom instead of in random order. Putting the stop branch first gives a stop-first worker, exactly like the lab's hand-written `next_event`.",
+        "question": "What does `biased;` change in a `tokio::select!`?"
+      },
+      {
+        "answer": "The guard is not `Send`, so the future holding it across the await is not `Send`, and `tokio::spawn` requires `Send` futures that may move between worker threads. Drop the guard before awaiting, or restructure the code.",
+        "code": "let id = shared.lock().unwrap().id; // guard dropped\nlet next = fetch(id).await;",
+        "question": "Why does holding a `std::sync::MutexGuard` across an `.await` break `tokio::spawn` on a desktop runtime?"
+      }
+    ],
+    "rule": "Desktop Tokio adds `select!`, timers and threads, but the queue bound, the drain protocol and cancel safety stay the same.",
+    "success": "You can say which parts of the final lab change on a desktop runtime and which invariants your tests must assert instead of exact orders.",
+    "summary": "Everything from the device profile runs unchanged on a desktop; the desktop adds macros, threads, timers and I/O, and removes determinism.",
+    "task": "Read the desktop example and map it to the device labs: which lines replace `next_event`, which tool replaces `finished_within`, and which values must be `Send` once tasks run on several threads. Then answer the question."
+  },
+  "contentDigest": "d7ef045e17a29c26f0d165878f79d57096b75a23fb7310ad84abc7c19ebbb1f3"
+}

@@ -1,0 +1,74 @@
+{
+  "concept": "Bounded queue, measured waits, a permit-limited worker, a watch stop and a lossless drain",
+  "depth": {
+    "connections": [
+      {
+        "concept": "#[tokio::main], multi-thread scheduling, select!, time and spawn_blocking",
+        "direction": "previous",
+        "title": "The Same Design on a Desktop Runtime"
+      }
+    ],
+    "correction": "A graceful stop refuses new work, drains what was accepted and finishes started jobs. Loss happens only when a receiver or a future holding messages is dropped.",
+    "misconception": "Stopping a pipeline means discarding what is in flight; some loss at shutdown is normal.",
+    "traceSteps": [
+      {
+        "detail": "The queue of 4 fills quickly; each further `try_send` returns `Full` and the producer parks in `send().await`.",
+        "title": "Pressure"
+      },
+      {
+        "detail": "After 12 processed items the worker sends the `oneshot` milestone; `main` sends `true` on the watch channel.",
+        "title": "Milestone"
+      },
+      {
+        "detail": "`next_event` returns `Stop`; `shutdown` closes the queue and the waiting send returns `Err`, which is recorded as refused.",
+        "title": "Stop"
+      },
+      {
+        "detail": "The queued items are drained through permits, every job is joined, and processed equals accepted.",
+        "title": "Drain and join"
+      }
+    ],
+    "transferChallenge": "Add a second producer task with its own items. Decide how `run` should collect both producers' accepted lists, and say which assertion proves that neither producer's accepted items were lost."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-producer-consumer-lab",
+  "illustration": {
+    "alt": "Diagram for Final Lab: Producer Faster than Consumer: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The contract in miniature: only `Ok` sends are accepted, close refuses the rest, and the drain returns exactly the accepted items.",
+    "path": "media/tokio-producer-consumer-lab.png"
+  },
+  "minutes": 35,
+  "order": 3,
+  "parentID": "tokio-production",
+  "title": "Final Lab: Producer Faster than Consumer",
+  "writing": {
+    "answers": [
+      "All four",
+      "None; a stop discards the queue",
+      "The three queued items; the waiting send returns `Err` when the queue closes, so its item was refused, not lost",
+      "Only the items processed before the stop"
+    ],
+    "correctAnswer": 2,
+    "exampleCaption": "The contract in miniature: only `Ok` sends are accepted, close refuses the rest, and the drain returns exactly the accepted items.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::mpsc;\n\n// The contract: every message whose send returned Ok is processed.\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (tx, mut rx) = mpsc::channel::<u32>(2);\n        let mut accepted = Vec::new();\n        for item in 0..3 {\n            if tx.try_send(item).is_ok() {\n                accepted.push(item);\n            }\n        }\n        rx.close(); // 1. stop admission\n        assert!(tx.try_send(99).is_err()); // refused, not lost\n        let mut processed = Vec::new();\n        while let Some(item) = rx.recv().await {\n            processed.push(item); // 2. drain what was accepted\n        }\n        assert_eq!(processed, accepted); // 3. account for every item\n        println!(\"accepted {accepted:?}, processed {processed:?}\");\n    });\n}\n",
+    "explanation": "This lab assembles the course. A producer offers 40 items, far faster than the worker can process them. The queue holds 4. The worker runs at most 2 jobs at once, each lasting four scheduler turns. After 12 items have been processed, the worker reports a milestone and `main` sends the stop signal, so the stop arrives in the middle of the stream, while the queue is full and the producer is waiting.\n\nEach primitive has one job. The bounded `mpsc::channel(4)` caps waiting work, and its `Full` results show where the producer waits. The `Semaphore` with two permits caps work in flight; because the worker acquires a permit before it receives the next message, a busy worker leaves the queue full and the producer parked: backpressure from the jobs all the way back to the producer. `next_event` waits for a stop or a message with stop first. The `watch` channel carries the stop. The `oneshot` carries the single milestone event. The `JoinSet` owns the in-flight jobs. A second, late producer stays alive after the stop, so only an explicit `close` can end the drain.\n\nYou implement two functions. `produce` checks the stop flag before each item, tries `try_send`, counts `Full` and then waits with `send().await`, records accepted items only on `Ok`, and on a failed send records the refused item and stops. `shutdown` closes the receiver, drains every queued item through `spawn_job` with a permit (counting `drained`), and then awaits every job with `join_next`, pushing results into `processed`.\n\nThe order inside `shutdown` matters. Closing first refuses the waiting producer and the late producer, so the drain has an end. Draining before joining makes sure queued items are started, not forgotten. Joining last makes sure every started job finishes and is counted. A send that was waiting on the full queue when the queue closed returns `Err`: that item is refused, not lost, because the producer never received `Ok` for it.\n\nThe assertions encode the contract: the sorted processed items equal the accepted items exactly; the producer waited at least once; the stop came mid-stream (at least 12 but fewer than 40 accepted); and the peak number of jobs in flight equals the limit of 2. A correct solution prints a line like `accepted 19 (full waits 8, refused Some(19)); processed 19, drained 4, peak in flight 2` before the success line. Read it as a trace: how many items the queue accepted, how often the producer waited, which item was refused at the close, and how many items were still queued when the stop arrived.\n\nIf the run fails, use the course's tools in order: read the printed numbers, run the unit tests (`cargo test producer` tests only `produce`, `cargo test shutdown` only `shutdown`), and in Debug set a breakpoint on the first line of your drain loop and count how often Continue stops there. A missing `close` shows up as the watchdog assertion instead of a hang.\n\nTerminal practice: `cargo run`, `cargo test`, then `cargo fmt --check` to confirm the formatting before you call it done. `grep -n \"TODO\" src/main.rs` lists anything you have not finished.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-producer-consumer-lab: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "Accepted means `send` returned `Ok`. The three queued items were accepted and are drained; the waiting send gets `Err` at the close and the producer still holds that item.",
+    "practiceCode": "// Stop arrives: 3 items queued,\n// item 19 waits in send().await.\nrx.close();\n// What does the waiting send return?\n// Which items does the drain return?\nwhile let Some(item) = rx.recv().await {\n    spawn_job(&mut jobs, permit(), item);\n}",
+    "question": "The worker receives the stop while three items are queued and the producer is waiting in `send().await` with a fourth. After a correct shutdown, which items count as accepted?",
+    "recall": [
+      {
+        "answer": "A late producer keeps a `Sender` alive after the stop, so `recv` would never return `None` and the drain would never end. Closing refuses every later send, while the queued, already accepted items are still received.",
+        "question": "In the final lab, why must the worker's `shutdown` close the receiver before draining it?"
+      },
+      {
+        "answer": "The worker acquires a permit before receiving the next message. With both permits taken it stops receiving, the bounded queue fills, and the producer's `send().await` waits: backpressure travels from the jobs through the queue to the producer.",
+        "question": "How does a busy worker make the producer wait, even though they share no lock?"
+      }
+    ],
+    "rule": "Every message whose `send` returned `Ok` is processed exactly once, and no refused message is ever counted as accepted.",
+    "success": "Run prints the accepted, waited, refused, processed and drained counts, then `tokio-producer-consumer-lab: ok accepted=N processed=N` with equal numbers; all four tests pass.",
+    "summary": "Build the whole pipeline: a fast producer, a bounded queue, a worker limited to two jobs, a stop signal mid-stream, and proof that nothing accepted is lost.",
+    "task": "Implement `produce` and `shutdown` as their comments describe. Run until it prints `tokio-producer-consumer-lab: ok`, then run `cargo test` and `cargo fmt --check`."
+  },
+  "contentDigest": "bd87541a73c45fec689dcef50f2fadd64562fe32c7bf858e69e3164c11c73374"
+}

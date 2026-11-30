@@ -1,0 +1,80 @@
+{
+  "concept": "Builder::new_current_thread, block_on, and when a spawned task runs",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Why async needs an executor",
+        "direction": "previous",
+        "title": "Runtimes"
+      },
+      {
+        "concept": "Completion order, cancellation, detached tasks and panics",
+        "direction": "next",
+        "title": "Own Every Task: JoinHandle and JoinSet"
+      }
+    ],
+    "correction": "Spawning only queues the task. On a current-thread runtime it runs when the running future returns `Pending` at an `.await` that waits.",
+    "misconception": "`tokio::spawn` starts the task right away, the way `std::thread::spawn` starts a thread.",
+    "traceSteps": [
+      {
+        "detail": "`Builder::new_current_thread().build()` creates a scheduler that runs on this thread; nothing is polled yet.",
+        "title": "Build"
+      },
+      {
+        "detail": "`tokio::spawn` queues the task and returns a `JoinHandle`; the trace records \"main: spawned\" first.",
+        "title": "Spawn"
+      },
+      {
+        "detail": "`yield_now().await` returns `Pending`, so the scheduler polls the queued task: \"task: runs\".",
+        "title": "Yield"
+      },
+      {
+        "detail": "Main resumes, awaits the handle, which is already complete, and `block_on` returns 42.",
+        "title": "Join"
+      }
+    ],
+    "transferChallenge": "Delete the `yield_now().await` line in `scenario`, predict the new order of the four events, then run. Explain why awaiting the `JoinHandle` still lets the task run before \"main: joined\"."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-runtime-block-on",
+  "illustration": {
+    "alt": "Diagram for The Runtime You Build Yourself: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The builder and `block_on` replace the attribute macro; the spawned task runs once `main` awaits its handle.",
+    "path": "media/tokio-runtime-block-on.png"
+  },
+  "minutes": 18,
+  "order": 0,
+  "parentID": "tokio-runtime-tasks",
+  "title": "The Runtime You Build Yourself",
+  "writing": {
+    "answers": [
+      "Immediately, before `spawn` returns",
+      "When the code that is running reaches an `.await` that waits, so the scheduler can run queued tasks",
+      "Only after `block_on` has returned",
+      "On a separate OS thread that Tokio starts for it"
+    ],
+    "correctAnswer": 1,
+    "exampleCaption": "The builder and `block_on` replace the attribute macro; the spawned task runs once `main` awaits its handle.",
+    "exampleCode": "use tokio::runtime::Builder;\n\nasync fn answer() -> u32 {\n    tokio::task::yield_now().await;\n    42\n}\n\nfn main() {\n    // What #[tokio::main(flavor = \"current_thread\")] writes for you.\n    let runtime = Builder::new_current_thread()\n        .build()\n        .expect(\"runtime\");\n    let value = runtime.block_on(async {\n        let task = tokio::spawn(answer());\n        // The task is only queued: this thread is busy right here.\n        task.await.unwrap()\n    });\n    assert_eq!(value, 42);\n    println!(\"block_on returned {value}\");\n}\n",
+    "explanation": "A future does nothing until something polls it, and Tokio's runtime is that something. On a desktop you usually write `#[tokio::main]`: a macro that builds a runtime and calls `block_on` with the body of `main`. The device profile compiles Tokio without its `macros` feature, so you write those two steps yourself. `Builder::new_current_thread().build()` creates a runtime whose scheduler runs on the calling thread, and `runtime.block_on(future)` drives that future to completion and returns its output. This is not a workaround: it is what the attribute expands to with `flavor = \"current_thread\"`, and the same two lines are useful on a desktop in tests or in a synchronous program that needs async for one part.\n\nThis course is built around one practical problem: a producer that is faster than its consumer. Every lesson adds the primitive that problem needs next, and the final lab combines them. It starts here, because every later behaviour (where the producer waits, when the worker sees a stop signal) follows from how the scheduler hands out turns.\n\n`tokio::spawn` does not start anything running. It places the task in the runtime's queue and returns a `JoinHandle`. On a current-thread runtime there is exactly one thread, and while your code is running that thread is busy. The spawned task gets its first poll only when the current future returns `Poll::Pending` at an `.await` that really waits: `yield_now().await`, a `recv` on an empty channel, a `send` on a full one, or awaiting the `JoinHandle` itself. That is why the lab's trace has \"main: spawned\" before \"task: runs\". It is also why a stretch of code with no waiting `.await` stalls every other task, which a later lesson measures.\n\n`tokio::task::yield_now()` returns `Pending` exactly once and puts the current task at the back of the queue. Tokio defers that wakeup until the scheduler has polled the other ready tasks, so a yielding task does not immediately win its turn back. In this profile, without timers or threads, `yield_now` is the basic tool for cooperative progress, and the lab uses it to make the order of events visible.\n\nThree rules prevent the usual surprises. `tokio::spawn` needs a runtime context: called outside `block_on` (or outside a task) it panics with \"must be called from the context of a Tokio 1.x runtime\". It requires the future to be `Send + 'static` even on a current-thread runtime, because the API is the same for both flavours; for `!Send` futures Tokio has `LocalSet` and `spawn_local`. And when `block_on` returns, unfinished tasks are not completed: they stay in the runtime and are dropped (cancelled) when the runtime is dropped. If a task's result or its side effects matter, await its handle inside `block_on`.\n\nThe lab has two TODOs. First implement `build_runtime`. Then, before you run anything, replace the four \"?\" entries in `EXPECTED` with the order in which you predict the events happen. Run prints the real order, and the assertion tells you whether your model of the scheduler matches it. Only a correct runtime and a correct prediction print the success line.\n\nTerminal practice: `cargo run` prints the trace; `cargo test` runs both unit tests in `src/main.rs`; `cargo test spawned` runs only the test whose name contains \"spawned\". `cargo tree` shows that the dependency graph is just `tokio` 1.54.1 and `pin-project-lite`, and `cat Cargo.toml` shows the two enabled features.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-runtime-block-on: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "Spawning only queues the task. The single thread runs it when the current future returns `Pending`, for example at `yield_now().await` or while awaiting the `JoinHandle`.",
+    "practiceCode": "rt.block_on(async {\n    let task = tokio::spawn(async {\n        println!(\"task\");\n    });\n    println!(\"main: before await\");\n    task.await.unwrap();\n    println!(\"main: after await\");\n});",
+    "question": "On a current-thread runtime, when does a task created with `tokio::spawn` get its first poll?",
+    "recall": [
+      {
+        "answer": "`Builder::new_current_thread().build()` creates a runtime that schedules on the calling thread, and `runtime.block_on(future)` runs the future to completion, polling spawned tasks while it waits.",
+        "code": "let rt = tokio::runtime::Builder::new_current_thread()\n    .build()\n    .unwrap();\nlet out = rt.block_on(async { 1 + 1 });",
+        "question": "Which two calls replace `#[tokio::main(flavor = \"current_thread\")]` in the device profile?"
+      },
+      {
+        "answer": "It never completes. Dropping the runtime drops the task at its current await point, so it is cancelled. Await its `JoinHandle` inside `block_on` when its result or side effects matter.",
+        "question": "A spawned task has not finished when `block_on` returns and the runtime is dropped. What happens to it?"
+      }
+    ],
+    "rule": "A spawned task only queues work; on a current-thread runtime it runs when the running code reaches an `.await` that waits.",
+    "success": "Run prints the four events in the order you predicted and `tokio-runtime-block-on: ok`; `cargo test` passes both tests.",
+    "summary": "On the device you write the two lines `#[tokio::main]` would generate, and you learn exactly when a spawned task gets its first turn.",
+    "task": "Open the project. Implement `build_runtime` with `Builder::new_current_thread()`. Then replace the four \"?\" entries in `EXPECTED` with your predicted order of events, before running. Run (the Run button or `cargo run` in the terminal) until it prints `tokio-runtime-block-on: ok`, then run `cargo test`."
+  },
+  "contentDigest": "2c5edaf5678297dbccfbd99c1b5783c8216e0bc3938eca1752985761acdadce9"
+}
