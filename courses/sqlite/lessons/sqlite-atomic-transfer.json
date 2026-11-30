@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-atomic-transfer",
+  "parentID": "sqlite-foundations",
+  "order": 3,
+  "title": "All or Nothing: Transactions",
+  "concept": "BEGIN IMMEDIATE … COMMIT, statement errors and how the host rolls back",
+  "minutes": 25,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "Writes that belong together run between `BEGIN IMMEDIATE` and `COMMIT` in one call; if any statement fails, the Crabrix host rolls the whole transaction back.",
+    "rule": "Group related writes in one transaction sent in one call, let constraints such as CHECK and FOREIGN KEY detect the failure, and never leave a transaction open at the end of a call.",
+    "explanation": "Moving money between two accounts is two updates and, in a real app, a third row in a transfer log. If the debit is saved and the credit fails, money disappears. Wrap the writes: `BEGIN IMMEDIATE; UPDATE …; UPDATE …; INSERT INTO transfers …; COMMIT;`. Until `COMMIT`, no other connection sees any of it, and a rollback restores exactly the state from before `BEGIN`.\n\nWithout `BEGIN`, SQLite runs every statement in its own automatic transaction, so a three-statement script can stop after the first. Inside an explicit transaction, a failing statement is undone, but SQLite itself keeps the transaction open, and a `COMMIT` sent afterwards would keep the earlier writes. The Crabrix host does not let that happen: when any statement fails, it issues `ROLLBACK` before reporting the error. A call that ends while a transaction is still open is rolled back too, with `Uncommitted transaction rolled back. Include COMMIT or ROLLBACK in the same command/script.` Each terminal command and each bridge call therefore carries its own `BEGIN` and `COMMIT`. On a desktop, use the library's transaction value (`conn.transaction()?` in rusqlite, `pool.begin().await?` in SQLx): dropping it without `commit()` rolls back.\n\nLet the database detect the failure. In the example, `accounts` has `CHECK (balance >= 0)`, so an overdraft fails inside the transaction. The `transfers` table refers to `accounts (id)` from both ends, so a transfer to account 9, which does not exist, fails too, although `UPDATE accounts … WHERE id = 9` alone would change zero rows and report success. `CHECK (cents > 0)` rejects a zero or negative amount. A rule that depends on a row existing is easiest to enforce with a foreign key.\n\n`BEGIN IMMEDIATE` takes the write lock at the start instead of at the first write. With several connections, a busy database then fails early, at `BEGIN`, rather than halfway through after reads that may already be stale. The device host waits up to one second for a lock before it reports `database is locked`.\n\nThe amount is formatted into the SQL because it is a `u32` from Rust, not text from a user; a number cannot carry SQL syntax. Text still travels as a parameter, and because the host binds parameters only in single-statement calls, a multi-statement write with user text is done with a desktop transaction API or with values Rust has already parsed into numbers.\n\nTerminal practice: Create `accounts` and `transfers` with the schema from the practice code using `.read`, insert two accounts, then run the printed script with `sqlite3 bank.db \"BEGIN IMMEDIATE; …; COMMIT;\"`. Run it again with 70000 cents and with account 9 as the target, and after each failure check both balances and `SELECT count(*) FROM transfers`.",
+    "exampleCode": "// The script the app sends: every write between BEGIN and COMMIT.\nfn transfer_script(from: i64, to: i64, cents: u32) -> String {\n    format!(\n        \"BEGIN IMMEDIATE;\\n\\\n         UPDATE accounts SET balance = balance - {cents} WHERE id = {from};\\n\\\n         UPDATE accounts SET balance = balance + {cents} WHERE id = {to};\\n\\\n         INSERT INTO transfers (from_id, to_id, cents) VALUES ({from}, {to}, {cents});\\n\\\n         COMMIT;\"\n    )\n}\n\n// What the host guarantees: either every statement applies, or none does.\nfn apply(balances: &[i64; 2], cents: i64) -> Result<[i64; 2], String> {\n    let mut next = *balances;\n    next[0] -= cents;\n    if next[0] < 0 {\n        return Err(\"CHECK constraint failed: balance >= 0 (rolled back)\".into());\n    }\n    next[1] += cents;\n    Ok(next)\n}\n\nfn main() {\n    println!(\"{}\", transfer_script(1, 2, 3000));\n    let balances = [10_000, 2_000];\n    for cents in [3_000, 70_000] {\n        match apply(&balances, cents) {\n            Ok(next) => println!(\"{cents}: {balances:?} -> {next:?}\"),\n            Err(error) => println!(\"{cents}: {error}; balances stay {balances:?}\"),\n        }\n    }\n}\n",
+    "exampleCaption": "A transfer script that also logs the transfer, next to a model of the host's guarantee: an overdraft leaves both balances exactly as they were.",
+    "practiceCode": "// Add a BEFORE INSERT trigger on transfers that enforces a daily limit.\nconst SCHEMA: &str = \"\\\nCREATE TABLE accounts (\n    id INTEGER PRIMARY KEY,\n    balance INTEGER NOT NULL CHECK (balance >= 0)\n);\nCREATE TABLE transfers (\n    id INTEGER PRIMARY KEY,\n    from_id INTEGER NOT NULL REFERENCES accounts (id),\n    to_id INTEGER NOT NULL REFERENCES accounts (id),\n    cents INTEGER NOT NULL CHECK (cents > 0),\n    day TEXT NOT NULL DEFAULT (date('now'))\n);\";\n\nfn main() {\n    println!(\"{SCHEMA}\");\n}\n",
+    "task": "Add a daily limit to the schema in `practiceCode`: a `BEFORE INSERT` trigger on `transfers` that raises `RAISE(ABORT, 'daily limit')` when the account's total for that `day` would exceed 100000 cents. Apply it with `sqlite3 bank.db .read`, send transfers whose total crosses the limit, and show that the last one changes nothing.",
+    "success": "Transfers under the limit commit; the one that crosses it fails with `daily limit`, and both balances and the transfer log match their values before it.",
+    "question": "`BEGIN; UPDATE accounts SET balance = balance - 500 WHERE id = 1; UPDATE accounts SET balance = balance + 500 WHERE id = 9; COMMIT;` runs, and account 9 does not exist. There is no transfer log. What happens?",
+    "answers": [
+      "SQLite raises an error for the missing account and rolls back",
+      "Both statements succeed: the second changes zero rows, so 500 disappears from account 1",
+      "The host rejects the script because it has more than one statement",
+      "SQLite creates account 9 with a balance of 500"
+    ],
+    "correctAnswer": 1,
+    "feedback": "An UPDATE that matches no rows is not an error. Record the transfer in a table whose foreign keys require both accounts, or check the changed-row count, so the failure becomes an error that rolls everything back.",
+    "recall": [
+      {
+        "question": "Inside `BEGIN … COMMIT`, plain SQLite without the Crabrix host hits a CHECK failure in the second UPDATE, and the caller still sends `COMMIT`. What is saved?",
+        "answer": "The first UPDATE. SQLite undoes only the failing statement and the transaction stays open, so `COMMIT` keeps the half-finished work. The Crabrix host and desktop transaction APIs roll back the whole transaction on any error."
+      },
+      {
+        "question": "Why does this terminal command fail even though both statements are valid?",
+        "code": "sqlite3 bank.db \"BEGIN; UPDATE accounts SET balance = 0 WHERE id = 1;\"",
+        "answer": "The call ends with the transaction still open. The host rolls it back and reports `Uncommitted transaction rolled back`; every command must include its own `COMMIT` or `ROLLBACK`."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“If one statement in a transaction fails, SQLite automatically rolls back the whole transaction.”",
+    "correction": "SQLite undoes only the failing statement and keeps the transaction open. The Crabrix host and desktop transaction APIs add the rollback; without them, a later `COMMIT` would keep half a transfer.",
+    "traceSteps": [
+      {
+        "title": "Lock first",
+        "detail": "`BEGIN IMMEDIATE` takes the write lock before any balance is read, so no other writer can slip in between."
+      },
+      {
+        "title": "Fail inside",
+        "detail": "A debit of 70000 cents breaks `CHECK (balance >= 0)`; a transfer to account 9 breaks the foreign key in `transfers`."
+      },
+      {
+        "title": "Roll back",
+        "detail": "The host issues `ROLLBACK` before returning the error, so both balances and the transfer log are unchanged."
+      }
+    ],
+    "transferChallenge": "Write the Rust side of a transfer screen: parse the amount text into a `u32` of cents, reject zero and amounts with more than two decimal places, and only then build the script, so no user text ever reaches the SQL.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Values Travel as Parameters",
+        "concept": "Placeholders, typed values and allowlists"
+      },
+      {
+        "direction": "previous",
+        "title": "Commit Related Changes Atomically",
+        "concept": "Roll back a failed multi-write operation"
+      },
+      {
+        "direction": "next",
+        "title": "Read Rows into Rust Types",
+        "concept": "Text cells and NULL become typed Rust values"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "Transactions in SQLite",
+      "url": "https://www.sqlite.org/lang_transaction.html"
+    },
+    {
+      "title": "CREATE TRIGGER and RAISE",
+      "url": "https://www.sqlite.org/lang_createtrigger.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-atomic-transfer.png",
+    "alt": "Diagram for All or Nothing: Transactions: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A transfer script that also logs the transfer, next to a model of the host's guarantee: an overdraft leaves both balances exactly as they were."
+  },
+  "contentDigest": "3b1c1756fda69eb5c056548841a795615726446011be6065ec062864b868baa3"
+}

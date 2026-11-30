@@ -1,0 +1,82 @@
+{
+  "id": "sqlite-foreign-keys",
+  "parentID": "sqlite-rows-relations",
+  "order": 1,
+  "title": "Foreign Keys and ON DELETE",
+  "concept": "REFERENCES, CASCADE, SET NULL, RESTRICT and the index every child column needs",
+  "minutes": 25,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "A foreign key makes SQLite reject rows that point nowhere, and its `ON DELETE` action decides what happens to children when their parent is deleted.",
+    "rule": "Declare every reference with `REFERENCES parent (id)`, choose `ON DELETE` deliberately (CASCADE for owned rows, SET NULL for optional links, the default to forbid deleting a parent still in use) and index the child column.",
+    "explanation": "In the example, a task belongs to a project and may be assigned to a person. `project_id INTEGER NOT NULL REFERENCES projects (id)` makes an insert of a task for project 99 fail with `FOREIGN KEY constraint failed` when that project does not exist. Without the constraint the app would store an orphan that no screen shows and no delete ever finds.\n\nThe ON DELETE action is a product decision. Tasks are owned by their project, so `ON DELETE CASCADE` deletes a project's tasks together with it. A person is optional for a task, so `ON DELETE SET NULL` keeps the task and clears `assignee_id` when the person is removed; that column must allow NULL. Without an action (`NO ACTION`, the default) or with `RESTRICT`, deleting a parent that still has children fails; `RESTRICT` fails at once, `NO ACTION` at the end of the statement. The default is the safe choice for data you never want to lose by accident, such as invoices that refer to a customer.\n\nA cascade stops where another rule forbids it. If a `comments` table refers to tasks without an ON DELETE action, deleting a project whose tasks have comments fails as a whole, because the cascade would delete tasks that comments still point to. Decide per table whether comments go too (`CASCADE`) or block the delete.\n\nSQLite enforces foreign keys only on connections that set `PRAGMA foreign_keys = ON`. The setting starts off for compatibility and is not stored in the file. The Crabrix host switches it on for every connection and denies PRAGMA from your code, so on the device the constraints are always active. In a desktop app, switch it on in your connection setup and keep a test that inserts an orphan and expects an error.\n\nIndex the child column. SQLite indexes primary keys automatically, not foreign key columns. Deleting a project has to find its tasks, and without `CREATE INDEX tasks_by_project ON tasks (project_id)` that is a scan of all tasks for every deleted project. With the index, `EXPLAIN QUERY PLAN DELETE FROM projects WHERE id = 2` shows `SEARCH tasks USING COVERING INDEX tasks_by_project (project_id=?)`, and the same index serves the screen that lists a project's tasks.\n\nTerminal practice: Apply the example schema with `.read`, insert two projects, one person and three tasks, then try a task for project 99. Delete the person and select `assignee_id` from `tasks`; delete project 1 and count the remaining tasks. Then add a `comments` table without an ON DELETE action, give a remaining task a comment and watch the next project delete fail.",
+    "exampleCode": "const SCHEMA: &str = \"\\\nCREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE tasks (\n    id INTEGER PRIMARY KEY,\n    project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,\n    assignee_id INTEGER REFERENCES people (id) ON DELETE SET NULL,\n    title TEXT NOT NULL\n);\nCREATE INDEX tasks_by_project ON tasks (project_id);\nCREATE INDEX tasks_by_assignee ON tasks (assignee_id);\";\n\n#[derive(Clone, Copy, Debug)]\nenum OnDelete {\n    Restrict,\n    Cascade,\n    SetNull,\n}\n\n// Deleting parent 1 when two children point at it, under each action.\nfn delete_parent(action: OnDelete, children: &[(i64, Option<i64>)]) -> Result<Vec<(i64, Option<i64>)>, String> {\n    let points_at_parent = |child: &&(i64, Option<i64>)| child.1 == Some(1);\n    match action {\n        OnDelete::Restrict if children.iter().any(|c| points_at_parent(&c)) => {\n            Err(\"FOREIGN KEY constraint failed\".into())\n        }\n        OnDelete::Restrict => Ok(children.to_vec()),\n        OnDelete::Cascade => Ok(children.iter().filter(|c| !points_at_parent(c)).copied().collect()),\n        OnDelete::SetNull => Ok(children\n            .iter()\n            .map(|&(id, parent)| (id, if parent == Some(1) { None } else { parent }))\n            .collect()),\n    }\n}\n\nfn main() {\n    println!(\"{SCHEMA}\");\n    let children = [(10, Some(1)), (11, Some(1)), (12, Some(2))];\n    for action in [OnDelete::Restrict, OnDelete::Cascade, OnDelete::SetNull] {\n        println!(\"{action:?}: {:?}\", delete_parent(action, &children));\n    }\n}\n",
+    "exampleCaption": "The schema declares CASCADE for owned tasks and SET NULL for optional assignees; the Rust model shows what each ON DELETE action leaves behind when parent 1 is deleted.",
+    "practiceCode": "// Comments belong to a task and go with it; add the reference,\n// its ON DELETE action and the index the foreign key needs.\nconst COMMENTS: &str = \"\\\nCREATE TABLE comments (\n    id INTEGER PRIMARY KEY,\n    task_id INTEGER NOT NULL,\n    body TEXT NOT NULL\n);\";\n\nfn main() {\n    println!(\"{COMMENTS}\");\n}\n",
+    "task": "Complete the `comments` table in `practiceCode` so a comment must refer to an existing task and is deleted together with it, and add the index its foreign key needs. Prove both in the terminal: an orphan comment fails, and deleting a project removes its tasks and their comments.",
+    "success": "The orphan insert fails with `FOREIGN KEY constraint failed`; after deleting the project, no task or comment of it remains, and `EXPLAIN QUERY PLAN` for the delete shows `SEARCH` on both child tables.",
+    "question": "`tasks.assignee_id` is declared `REFERENCES people (id) ON DELETE SET NULL`. What happens to Ada's tasks when Ada is deleted?",
+    "answers": [
+      "They are deleted too",
+      "The delete fails while she still has tasks",
+      "They stay, with `assignee_id` set to NULL",
+      "They keep an `assignee_id` that points at the deleted row"
+    ],
+    "correctAnswer": 2,
+    "feedback": "SET NULL keeps the child rows and clears the reference. The column must allow NULL for this action to work.",
+    "recall": [
+      {
+        "question": "Project 1 has task 10, and task 10 has comment 1. Why does `DELETE FROM projects WHERE id = 1` fail even though `tasks.project_id` is `ON DELETE CASCADE`?",
+        "code": "CREATE TABLE comments (\n    id INTEGER PRIMARY KEY,\n    task_id INTEGER NOT NULL REFERENCES tasks (id)\n);",
+        "answer": "The cascade would delete task 10, but `comments.task_id` has no ON DELETE action, so a comment would point at a missing task. The whole statement fails with `FOREIGN KEY constraint failed`. Add `ON DELETE CASCADE` to comments or delete them first."
+      },
+      {
+        "question": "A desktop build inserts a task for project 99 without any error, while the same insert fails in Crabrix. What is the most likely cause?",
+        "answer": "Foreign key enforcement is off on the desktop connection. SQLite enables it per connection with `PRAGMA foreign_keys = ON`, and the setting is not saved in the file. The Crabrix host sets it on every connection."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“Declaring `REFERENCES` is enough for SQLite to enforce it everywhere.”",
+    "correction": "Enforcement is a per-connection switch that starts off. Crabrix switches it on; desktop code must do the same, and a test with an orphan row proves it.",
+    "traceSteps": [
+      {
+        "title": "Reject orphans",
+        "detail": "Inserting a task for project 99 fails because no `projects` row has `id = 99`."
+      },
+      {
+        "title": "Apply ON DELETE",
+        "detail": "Deleting person 1 sets `assignee_id` to NULL; deleting project 1 deletes tasks 10 and 11."
+      },
+      {
+        "title": "Find children fast",
+        "detail": "`tasks_by_project` turns each delete's child lookup into `SEARCH … (project_id=?)` instead of a scan."
+      }
+    ],
+    "transferChallenge": "Design `customers`, `invoices (customer_id)` and `invoice_lines (invoice_id)` so that deleting an invoice removes its lines but deleting a customer who has invoices fails, and write the DELETE statements that prove both.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Read Rows into Rust Types",
+        "concept": "Text cells and NULL become typed Rust values"
+      },
+      {
+        "direction": "next",
+        "title": "Insert or Update with ON CONFLICT",
+        "concept": "Upsert in one statement, with a guard"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "SQLite foreign key support",
+      "url": "https://www.sqlite.org/foreignkeys.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-foreign-keys.png",
+    "alt": "Diagram for Foreign Keys and ON DELETE: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The schema declares CASCADE for owned tasks and SET NULL for optional assignees; the Rust model shows what each ON DELETE action leaves behind when parent 1 is deleted."
+  },
+  "contentDigest": "ac369ab1b1d96b6f6cb0d1197b1da96b281995272b875aa8ed86839e1ea25c89"
+}

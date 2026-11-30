@@ -1,0 +1,67 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-typed-rows",
+    "patternID": "sqlite-typed-rows",
+    "projectName": "sqlite-typed-rows-lab",
+    "source": "/// One row of `SELECT id, title, body, archived FROM notes`.\n#[derive(Debug, PartialEq)]\npub struct Note {\n    pub id: i64,\n    pub title: String,\n    pub body: Option<String>,\n    pub archived: bool,\n}\n\n/// The Crabrix SQL host returns every non-NULL cell as text and NULL as `None`.\n/// Convert one row into a `Note`, or return `Err` when it does not fit the type.\npub fn note_from_row(row: &[Option<&str>]) -> Result<Note, String> {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nuse solution::{Note, note_from_row};\n\nfn note(id: i64, title: &str, body: Option<&str>, archived: bool) -> Note {\n    Note { id, title: title.to_owned(), body: body.map(str::to_owned), archived }\n}\n\nfn rejected(row: &[Option<&str>], case: &str) {\n    assert!(note_from_row(row).is_err(), \"{case}: this row must be rejected\");\n}\n\nfn main() {\n    assert_eq!(\n        note_from_row(&[Some(\"1\"), Some(\"Groceries\"), Some(\"milk, eggs\"), Some(\"0\")]),\n        Ok(note(1, \"Groceries\", Some(\"milk, eggs\"), false)),\n        \"case 1\"\n    );\n    assert_eq!(\n        note_from_row(&[Some(\"2\"), Some(\"Trip plan\"), None, Some(\"1\")]),\n        Ok(note(2, \"Trip plan\", None, true)),\n        \"NULL body\"\n    );\n    assert_eq!(\n        note_from_row(&[Some(\"3\"), Some(\"\"), Some(\"\"), Some(\"0\")]),\n        Ok(note(3, \"\", Some(\"\"), false)),\n        \"empty text is not NULL\"\n    );\n    assert_eq!(\n        note_from_row(&[Some(\"-9223372036854775808\"), Some(\"Ideas 🦀\"), None, Some(\"0\")]),\n        Ok(note(i64::MIN, \"Ideas 🦀\", None, false)),\n        \"whole i64 range\"\n    );\n    assert_eq!(\n        note_from_row(&[Some(\"9223372036854775807\"), Some(\"it's \\\"quoted\\\"\"), Some(\"NULL\"), Some(\"1\")]),\n        Ok(note(i64::MAX, \"it's \\\"quoted\\\"\", Some(\"NULL\"), true)),\n        \"the text NULL is data\"\n    );\n    rejected(&[Some(\"9223372036854775808\"), Some(\"t\"), None, Some(\"0\")], \"id overflow\");\n    rejected(&[Some(\"12abc\"), Some(\"t\"), None, Some(\"0\")], \"id is not a number\");\n    rejected(&[Some(\"1.5\"), Some(\"t\"), None, Some(\"0\")], \"id is not an integer\");\n    rejected(&[None, Some(\"t\"), None, Some(\"0\")], \"NULL id\");\n    rejected(&[Some(\"4\"), None, None, Some(\"0\")], \"NULL title\");\n    rejected(&[Some(\"5\"), Some(\"t\"), None, Some(\"2\")], \"archived out of range\");\n    rejected(&[Some(\"5\"), Some(\"t\"), None, Some(\"true\")], \"archived is not 0 or 1\");\n    rejected(&[Some(\"5\"), Some(\"t\"), None, None], \"NULL archived\");\n    rejected(&[Some(\"5\"), Some(\"t\"), None], \"missing column\");\n    rejected(&[Some(\"5\"), Some(\"t\"), None, Some(\"0\"), Some(\"extra\")], \"extra column\");\n    rejected(&[], \"empty row\");\n    println!(\"PASS sqlite-typed-rows\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "note_from_row(&[Some(\"1\"), Some(\"Groceries\"), Some(\"milk, eggs\"), Some(\"0\")])",
+        "expectedAnswer": "Ok(Note { id: 1, title: \"Groceries\", body: Some(\"milk, eggs\"), archived: false })"
+      },
+      {
+        "kind": "semantic",
+        "input": "note_from_row(&[Some(\"2\"), Some(\"Trip plan\"), None, Some(\"1\")])",
+        "expectedAnswer": "Ok with body None and archived true"
+      },
+      {
+        "kind": "semantic",
+        "input": "note_from_row(&[Some(\"3\"), Some(\"\"), Some(\"\"), Some(\"0\")])",
+        "expectedAnswer": "Ok with title \"\" and body Some(\"\")"
+      },
+      {
+        "kind": "boundary",
+        "input": "note_from_row(&[Some(\"-9223372036854775808\"), Some(\"Ideas 🦀\"), None, Some(\"0\")])",
+        "expectedAnswer": "Ok with id i64::MIN"
+      },
+      {
+        "kind": "boundary",
+        "input": "note_from_row(&[Some(\"9223372036854775808\"), Some(\"t\"), None, Some(\"0\")])",
+        "expectedAnswer": "Err (id overflow)"
+      },
+      {
+        "kind": "adversarial",
+        "input": "note_from_row(&[Some(\"5\"), Some(\"t\"), None, Some(\"2\")])",
+        "expectedAnswer": "Err (archived must be 0 or 1)"
+      },
+      {
+        "kind": "boundary",
+        "input": "note_from_row(&[Some(\"5\"), Some(\"t\"), None])",
+        "expectedAnswer": "Err (wrong column count)"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-typed-rows\n",
+    "requiredSourceFragments": [
+      "pub fn note_from_row"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "std-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-typed-rows\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn note_from_row"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

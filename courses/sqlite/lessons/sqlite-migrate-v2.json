@@ -1,0 +1,82 @@
+{
+  "id": "sqlite-migrate-v2",
+  "parentID": "sqlite-migrations",
+  "order": 1,
+  "title": "Migrate v1 to v2 Without Losing Rows",
+  "concept": "Rebuild a table inside one transaction, clean old values, record the version, run once",
+  "minutes": 35,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "When a change is beyond `ALTER TABLE`, create the new table, copy every row with `INSERT … SELECT`, drop the old one and rename, all in one transaction that also records the new version.",
+    "rule": "A rebuild is `BEGIN IMMEDIATE`, the version row, `CREATE TABLE new`, `INSERT INTO new SELECT … FROM old`, `DROP TABLE old`, `ALTER TABLE new RENAME TO old`, `COMMIT`; every old row must arrive, with values cleaned to satisfy the new constraints.",
+    "explanation": "Version 1 of a notes app had `notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT)`. Real data piled up: titles with spaces around them, a title that is nothing but spaces, bodies that are NULL. Version 2 wants a title that is never blank, a body that is never NULL and an `archived` flag. SQLite cannot add those constraints to existing columns, so the table is rebuilt.\n\nSQLite's documented procedure is: create the new table under a temporary name, copy the rows with `INSERT INTO notes_v2 (…) SELECT … FROM notes`, drop the old table and rename the new one. The SELECT is where old values are cleaned: `coalesce(body, '')` turns NULL into an empty body, `trim(title)` removes the spaces, and `coalesce(nullif(trim(title), ''), 'Untitled')` gives a blank title a visible name instead of losing the row. Copy `id` explicitly so references from other tables and links inside the app stay valid; otherwise `INTEGER PRIMARY KEY` would renumber the rows. After the rename, the next new note gets the old largest id plus one.\n\nAll of it happens in one transaction together with `INSERT INTO schema_migrations (version, applied_at) VALUES (2, …)`. If anything fails, for example a row the cleaning missed that breaks the new CHECK, the host rolls back and the user keeps a working version 1 database. Put the version row first: a second app instance that read version 1 too early then fails on the duplicate version before it touches the table.\n\nRunning the migration twice must be harmless. The Rust side decides whether to run it at all: `migration_for(current_version)` returns the script for version 1 only and `None` for 2 or anything newer. The SQL side covers the race the Rust check cannot see: the duplicate version aborts the late copy. Without the transaction, a late run would rebuild the table again from version 2 rows and reset every `archived` flag to 0.\n\nTwo cautions. SQLite's full procedure switches foreign keys off around a rebuild with `PRAGMA foreign_keys = OFF`, which the Crabrix host does not allow, and with foreign keys on, `DROP TABLE` first deletes every row of the old table. A child table that refers to it with `ON DELETE CASCADE` silently loses all its rows; a child without an action makes the migration fail. Rebuild tables that nothing refers to, as here, or rebuild the children in the same transaction. And `DROP TABLE` also removes the old table's indexes and triggers, so create them again after the rename.\n\nTerminal practice: Build a version 1 `notes.db` with the five rows from the lab task, put your script in `migrations/002.sql` and run `sqlite3 notes.db .read migrations/002.sql`. Compare `SELECT * FROM notes` before and after, run the file again and read the error, then open the database from the project's file list and check that the Schema tab shows the version 2 table.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "// tasks v1: (id, title, done)  ->  v2 adds priority 1..=3 with a CHECK.\n// ADD COLUMN cannot attach that CHECK through the Crabrix host, so rebuild.\nconst TASKS_V2: &str = \"\\\nBEGIN IMMEDIATE;\nINSERT INTO schema_migrations (version, applied_at)\n    VALUES (2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));\nCREATE TABLE tasks_new (\n    id INTEGER PRIMARY KEY,\n    title TEXT NOT NULL,\n    done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),\n    priority INTEGER NOT NULL DEFAULT 2 CHECK (priority BETWEEN 1 AND 3)\n);\nINSERT INTO tasks_new (id, title, done, priority)\n    SELECT id, title, coalesce(done, 0), 2 FROM tasks;\nDROP TABLE tasks;\nALTER TABLE tasks_new RENAME TO tasks;\nCOMMIT;\";\n\nfn migration_for(current_version: i64) -> Option<&'static str> {\n    (current_version == 1).then_some(TASKS_V2)\n}\n\nfn main() {\n    for version in [1, 2, 3] {\n        match migration_for(version) {\n            Some(sql) => println!(\"version {version}: run {} statements\", sql.matches(';').count()),\n            None => println!(\"version {version}: nothing to do\"),\n        }\n    }\n}\n",
+    "exampleCaption": "A tasks table gains a checked `priority` column through a rebuild in one transaction; `migration_for` returns the script only for version 1.",
+    "practiceCode": "/// The SQL that upgrades a database at `current_version` to version 2, or `None`\n/// when this step does not apply. See the lesson task for the v2 schema.\npub fn migration_for(current_version: i64) -> Option<&'static str> {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, implement `migration_for(current_version)`. Return `None` unless `current_version` is 1. For 1, return one SQL script that upgrades `notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT)` to `notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK (length(trim(title)) > 0), body TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)))`. Keep every row and its `id`; store `title` trimmed, a title that is blank after trimming as `Untitled`, a NULL body as an empty string and `archived` as 0. In the same transaction insert `(2, <current UTC time as text>)` into `schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`. Leave no extra tables behind and use no PRAGMA. The v1 rows are `(1, 'Groceries', 'milk, eggs')`, `(2, '  Trip plan  ', NULL)`, `(3, '   ', 'orphan body')`, `(7, 'Ideas 🦀', 'it''s fine')` and `(8, 'x', '')`.",
+    "success": "The private caller first makes recording version 2 fail and expects the v1 table and rows untouched, then migrates and compares every row, the version list and the table list with oracles, checks that eight invalid writes are rejected, restarts the app without a migration, and replays the script as a late second instance without any row changing.",
+    "question": "Why does the reference script insert the `schema_migrations` row before it creates `notes_v2`?",
+    "answers": [
+      "SQLite requires inserts to come before CREATE TABLE inside a transaction",
+      "It makes the new version visible to other connections before the rebuild finishes",
+      "A late duplicate run then fails at its first write, before it touches the table, and rolls back",
+      "So that `migration_for` can read the new version while the script runs"
+    ],
+    "correctAnswer": 2,
+    "feedback": "Inside one transaction both orders are safe, but recording the version first makes a duplicate run fail before it does any work. The primary key on `version` is what turns the duplicate into an error.",
+    "recall": [
+      {
+        "question": "What does this cleaning expression return for `'  Trip plan  '`, `'   '` and NULL?",
+        "code": "coalesce(nullif(trim(title), ''), 'Untitled')",
+        "answer": "`'Trip plan'`, `'Untitled'` and `'Untitled'`. `trim` removes the spaces, `nullif` turns the empty result into NULL, and `coalesce` replaces NULL with the fallback."
+      },
+      {
+        "question": "A rebuild copies rows with `INSERT INTO notes_v2 (title, body) SELECT title, body FROM notes`. What goes wrong?",
+        "answer": "The ids are not copied, so `INTEGER PRIMARY KEY` numbers the rows anew. Anything that refers to a note by id, another table or a link in the app, now points at the wrong note or at nothing. Copy `id` explicitly."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“A migration that fails halfway can simply be run again.”",
+    "correction": "Without a transaction, a half-run rebuild can leave the old table dropped and the new one unnamed, and a rerun starts from that broken state. In one transaction, a failure leaves version 1 exactly as it was.",
+    "traceSteps": [
+      {
+        "title": "Decide in Rust",
+        "detail": "`migration_for(2)` and `migration_for(3)` are `None`; only `migration_for(1)` returns the script."
+      },
+      {
+        "title": "Rebuild in a transaction",
+        "detail": "The script records version 2, creates `notes_v2`, copies five cleaned rows, drops `notes` and renames `notes_v2`."
+      },
+      {
+        "title": "Prove the guards",
+        "detail": "With version 2 blocked by a trigger the whole script rolls back; a late replay fails on the duplicate version and the archived flag set after the upgrade survives."
+      }
+    ],
+    "transferChallenge": "Write migration 3 for the same app: move everything after the first ` - ` in a title into a new `subtitle TEXT NOT NULL DEFAULT ''` column and keep titles without a separator unchanged. Test it on the five lab rows plus `Trip - Rome`.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Version Your Schema",
+        "concept": "schema_migrations and append-only migrations"
+      },
+      {
+        "direction": "next",
+        "title": "Read EXPLAIN QUERY PLAN",
+        "concept": "SCAN, SEARCH, covering indexes and sorts"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "ALTER TABLE and the generalized rebuild procedure",
+      "url": "https://www.sqlite.org/lang_altertable.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-migrate-v2.png",
+    "alt": "Diagram for Migrate v1 to v2 Without Losing Rows: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A tasks table gains a checked `priority` column through a rebuild in one transaction; `migration_for` returns the script only for version 1."
+  },
+  "contentDigest": "c4b8e53d65c1599fffc0ab65956c39b949ff0c2b09c55257891a439888923496"
+}
