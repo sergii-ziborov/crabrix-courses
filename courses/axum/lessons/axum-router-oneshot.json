@@ -1,0 +1,80 @@
+{
+  "id": "axum-router-oneshot",
+  "parentID": "axum-routing",
+  "order": 0,
+  "title": "A Router You Can Call Without a Socket",
+  "concept": "Handlers become services; oneshot sends one request in memory",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Build an Axum `Router` from async handler functions and call it with in-memory requests, with no network involved.",
+    "rule": "A Router is a tower Service from Request to Response, so you can call it directly without a socket.",
+    "explanation": "Axum is a thin layer over three crates. `http` supplies `Request`, `Response`, `StatusCode` and headers. `tower` supplies the `Service` trait: an asynchronous function from a request to a response, plus a readiness check. Tokio is the runtime that polls the futures. A handler is an ordinary `async fn` whose arguments are extractors and whose return type implements `IntoResponse`. `get(health)` wraps the function in a `MethodRouter`, and `Router::new().route(\"/health\", get(health))` attaches it to a path. Nothing listens yet: a Router is a value that describes how to answer requests.\n\nBecause `Router` implements tower's `Service<Request>`, you can call it like any other service. `tower::ServiceExt::oneshot` waits until the service is ready, calls it with one request and resolves to the response. `Request::builder().uri(\"/health\").body(Body::empty())` builds the request, and `axum::body::to_bytes(body, limit)` collects the response body with an explicit size limit. `oneshot` takes the service by value, so the lab clones the Router for each request. The clone is cheap: the route table is shared behind an `Arc`.\n\nA handler that returns `&'static str` or `String` produces 200 OK with `content-type: text/plain; charset=utf-8`. Captures in Axum 0.8 are written `/{name}`. The Axum 0.7 form `/:name` now panics when the route is registered, with a message telling you to use `{capture}`; that mistake is the wrong variant this lab was checked against.\n\nThere is no `#[tokio::main]` here. That attribute is a macro from Tokio's macros feature, which this profile does not enable. `Builder::new_current_thread().build()` creates the same single-threaded runtime explicitly, and `block_on` drives the future to completion. The lab wraps that in a small `run` helper that the unit tests reuse.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test hello` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    http::Request,\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nasync fn ping() -> &'static str {\n    \"pong\"\n}\n\nfn main() {\n    let app: Router = Router::new().route(\"/ping\", get(ping));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        let request = Request::builder().uri(\"/ping\").body(Body::empty()).unwrap();\n        // The Router is a tower Service: oneshot waits until it is\n        // ready, calls it once and returns the Response.\n        let response = app.oneshot(request).await.unwrap();\n        println!(\"status: {}\", response.status());\n        let body = to_bytes(response.into_body(), 1024).await.unwrap();\n        println!(\"body: {}\", String::from_utf8_lossy(&body));\n    });\n}\n",
+    "exampleCaption": "A one-route Router answers an in-memory GET /ping with 200 and the body pong; no port is opened.",
+    "practiceCode": "//! Lab: build a Router and call it in memory with `oneshot`.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::Path,\n    http::{Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nasync fn health() -> &'static str {\n    todo!(\"return the text ok\")\n}\n\nasync fn hello(Path(name): Path<String>) -> String {\n    todo!(\"greet the captured name, for example Hello, Ferris!\")\n}\n\nfn app() -> Router {\n    // TODO: register GET /health -> health and GET /hello/{name} -> hello.\n    Router::new()\n}\n\n/// Sends one in-memory request and returns the status and body text.\nasync fn send(app: &Router, method: &str, uri: &str) -> (StatusCode, String) {\n    let request = Request::builder()\n        .method(method)\n        .uri(uri)\n        .body(Body::empty())\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let app = app();\n        let checks = [\n            (\"GET\", \"/health\", StatusCode::OK, \"ok\"),\n            (\"GET\", \"/hello/Crabrix\", StatusCode::OK, \"Hello, Crabrix!\"),\n            (\"GET\", \"/hello/Ferris\", StatusCode::OK, \"Hello, Ferris!\"),\n            (\"GET\", \"/hello\", StatusCode::NOT_FOUND, \"\"),\n        ];\n        for (method, uri, status, body) in checks {\n            let actual = send(&app, method, uri).await;\n            assert_eq!(actual, (status, body.to_owned()), \"{method} {uri}\");\n            println!(\"{method} {uri} -> {}\", actual.0);\n        }\n    });\n    println!(\"axum-router-oneshot: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn health_answers_ok() {\n        let actual = run(send(&app(), \"GET\", \"/health\"));\n        assert_eq!(actual, (StatusCode::OK, \"ok\".to_owned()));\n    }\n\n    #[test]\n    fn hello_uses_the_captured_name() {\n        let actual = run(send(&app(), \"GET\", \"/hello/Ferris\"));\n        assert_eq!(actual, (StatusCode::OK, \"Hello, Ferris!\".to_owned()));\n    }\n}\n",
+    "task": "Open the lab project. Implement `health` (body `ok`) and `hello` (body `Hello, NAME!`), then register GET /health and GET /hello/{name} in `app()`. Run it: `main` sends four in-memory requests and prints the success line only when every status and body matches. Then run `cargo test`.",
+    "success": "Four check lines print, followed by `axum-router-oneshot: all checks passed`, and `cargo test` reports two passing tests.",
+    "question": "What does `app.clone().oneshot(request)` do in this lab?",
+    "answers": [
+      "It starts a TCP listener on a random port and sends the request through it",
+      "It calls the Router once as a tower Service and returns the Response, without any socket",
+      "It compiles the route table into a static file that the app serves"
+    ],
+    "correctAnswer": 1,
+    "feedback": "A Router is a Service. `oneshot` waits for readiness, calls it once with the request and yields the response; no listener or port exists.",
+    "recall": [
+      {
+        "question": "Axum 0.8 is given `.route(\"/hello/:name\", get(hello))`. What happens, and what is the correct pattern?",
+        "answer": "Registering the route panics: Axum 0.8 rejects segments that start with `:` and tells you to use `{capture}`. Write `/hello/{name}`; the handler still extracts the value with `Path<String>`."
+      },
+      {
+        "question": "Why does the lab call `app.clone().oneshot(..)` for each request instead of `app.oneshot(..)`?",
+        "answer": "`oneshot` takes the service by value and consumes it. Cloning keeps the original Router for the next request, and the clone is cheap because the route table is shared behind an `Arc`.",
+        "code": "let first = app.clone().oneshot(get(\"/health\")).await?;\nlet second = app.clone().oneshot(get(\"/hello/Ann\")).await?;"
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "An Axum application can only be exercised by starting a server and sending real HTTP over a socket.",
+    "correction": "Router implements tower's Service; `oneshot` calls it with an in-memory Request, which is how this phone profile and most Axum tests work.",
+    "traceSteps": [
+      {
+        "title": "Build",
+        "detail": "`Router::new().route(\"/health\", get(health))` stores a MethodRouter for the path; nothing listens yet."
+      },
+      {
+        "title": "Call",
+        "detail": "`oneshot(request)` polls readiness, calls the Router, matches /health, runs the handler and converts its return value with `IntoResponse`."
+      },
+      {
+        "title": "Read",
+        "detail": "`to_bytes(body, limit)` collects the body, and the check compares status and text with the contract."
+      }
+    ],
+    "transferChallenge": "Add GET /version that returns `env!(\"CARGO_PKG_VERSION\")`, add a check in `main` and a unit test, and predict the status of GET /version/ with a trailing slash before you run it.",
+    "connections": [
+      {
+        "direction": "next",
+        "title": "Methods, 405 and the Fallback 404",
+        "concept": "Chain methods on one path; send unmatched paths to an explicit fallback"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "tower ServiceExt::oneshot",
+      "url": "https://docs.rs/tower/0.5.2/tower/trait.ServiceExt.html#method.oneshot"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-router-oneshot.png",
+    "alt": "Diagram for A Router You Can Call Without a Socket: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A one-route Router answers an in-memory GET /ping with 200 and the body pong; no port is opened."
+  },
+  "contentDigest": "cdb9a707e93a94f9305c29ba370482d55f787076a0147809f7a6efb227c26884"
+}

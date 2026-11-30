@@ -1,0 +1,84 @@
+{
+  "id": "axum-shared-state",
+  "parentID": "axum-extractors",
+  "order": 1,
+  "title": "Shared State with State and Arc",
+  "concept": "with_state, Clone, Arc and a short-lived Mutex",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Give every handler the same data with `with_state`, and see why state is Clone and mutable parts live behind `Arc<Mutex<..>>`.",
+    "rule": "Axum clones the state for every request, so data that must be shared and changed lives behind an Arc and changes go through a lock.",
+    "explanation": "`Router<S>` carries the type of the state its handlers need. While routes extract `State<AppState>`, the router is a `Router<AppState>`: it is still missing that state and cannot serve requests. `.with_state(state)` supplies it and returns a `Router<()>`, the type that implements `Service` and accepts `oneshot`. Forget `with_state` and the program does not compile.\n\nFor every request, the `State` extractor clones the state, so the state type must implement `Clone`. `#[derive(Clone)]` is a built-in derive, not a procedural macro crate, and it works in this profile. Cloning must be cheap and must share data. A plain `u64` field would be copied into each request, and every increment would be lost when the request ends. `Arc<Mutex<u64>>` clones only the pointer, so every request, every clone of the Router and the code that built the state see one counter. Read-only configuration needs no lock: an `Arc<str>` greeting is shared and immutable.\n\n`std::sync::Mutex` is the right lock when you lock, change and unlock without an `.await` in between, as every handler in the lab does. Holding a std guard across an `.await` would block other requests on a multi-threaded server, and its guard is not `Send`. If you need to hold a lock across an await, Tokio's `sync` feature provides an async mutex; usually it is better to restructure. On this current-thread runtime nothing runs in parallel, but the same code stays correct on a multi-threaded desktop server.\n\nLarger applications split state into parts with `FromRef`, so a handler can extract only the part it needs. The derive for it lives behind Axum's `macros` feature; a hand-written `impl FromRef` works anywhere.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test state` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    extract::State,\n    http::Request,\n    routing::post,\n    Router,\n};\nuse std::sync::{Arc, Mutex};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n#[derive(Clone, Default)]\nstruct Likes {\n    total: Arc<Mutex<u32>>,\n}\n\nasync fn like(State(likes): State<Likes>) -> String {\n    let mut total = likes.total.lock().unwrap();\n    *total += 1;\n    format!(\"likes: {total}\")\n}\n\nfn main() {\n    let likes = Likes::default();\n    let app: Router = Router::new()\n        .route(\"/like\", post(like))\n        .with_state(likes.clone());\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for _ in 0..3 {\n            let request = Request::builder()\n                .method(\"POST\")\n                .uri(\"/like\")\n                .body(Body::empty())\n                .unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let body = to_bytes(response.into_body(), 64).await.unwrap();\n            println!(\"{}\", String::from_utf8_lossy(&body));\n        }\n    });\n    // The caller kept a clone of the same Arc, so it sees every update.\n    println!(\"seen outside the router: {}\", likes.total.lock().unwrap());\n}\n",
+    "exampleCaption": "Three POSTs share one Arc-backed counter, and the caller's own clone of the state sees the final count of 3.",
+    "practiceCode": "//! Lab: share one counter between handlers and cloned routers with `State`.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::State,\n    http::{Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse std::sync::{Arc, Mutex};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n/// Cloned into every handler call; the clones share the same counter.\n#[derive(Clone)]\nstruct AppState {\n    visits: Arc<Mutex<u64>>,\n    greeting: Arc<str>,\n}\n\nimpl AppState {\n    fn new(greeting: &str) -> Self {\n        AppState {\n            visits: Arc::new(Mutex::new(0)),\n            greeting: Arc::from(greeting),\n        }\n    }\n}\n\nasync fn record_visit(State(state): State<AppState>) -> String {\n    todo!(\"lock the counter, add one, return the new count\")\n}\n\nasync fn count_visits(State(state): State<AppState>) -> String {\n    todo!(\"return the current count without changing it\")\n}\n\nasync fn greet(State(state): State<AppState>) -> String {\n    todo!(\"return the greeting stored in the state\")\n}\n\nfn app(state: AppState) -> Router {\n    Router::new()\n        .route(\"/visits\", get(count_visits).post(record_visit))\n        .route(\"/greeting\", get(greet))\n        .with_state(state)\n}\n\nasync fn send(app: &Router, method: &str, uri: &str) -> (StatusCode, String) {\n    let request = Request::builder()\n        .method(method)\n        .uri(uri)\n        .body(Body::empty())\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let state = AppState::new(\"hello from shared state\");\n        let other = app(AppState::new(\"other\"));\n        let app = app(state.clone());\n        let ok = |text: &str| (StatusCode::OK, text.to_owned());\n        assert_eq!(send(&app, \"GET\", \"/visits\").await, ok(\"0\"));\n        for expected in [\"1\", \"2\", \"3\"] {\n            assert_eq!(send(&app, \"POST\", \"/visits\").await, ok(expected));\n        }\n        // A second Router built from a clone of the same state sees the same counter.\n        let twin = app.clone();\n        assert_eq!(send(&twin, \"POST\", \"/visits\").await, ok(\"4\"));\n        assert_eq!(*state.visits.lock().unwrap(), 4);\n        // A router with its own fresh state starts from zero.\n        assert_eq!(send(&other, \"GET\", \"/visits\").await, ok(\"0\"));\n        assert_eq!(\n            send(&app, \"GET\", \"/greeting\").await,\n            ok(\"hello from shared state\")\n        );\n        println!(\"visits recorded: {}\", send(&app, \"GET\", \"/visits\").await.1);\n    });\n    println!(\"axum-shared-state: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn posts_increment_and_get_reads() {\n        let app = app(AppState::new(\"hi\"));\n        run(async {\n            send(&app, \"POST\", \"/visits\").await;\n            send(&app, \"POST\", \"/visits\").await;\n            assert_eq!(send(&app, \"GET\", \"/visits\").await.1, \"2\");\n        });\n    }\n\n    #[test]\n    fn separate_states_do_not_share_counts() {\n        let first = app(AppState::new(\"a\"));\n        let second = app(AppState::new(\"b\"));\n        run(async {\n            send(&first, \"POST\", \"/visits\").await;\n            assert_eq!(send(&second, \"GET\", \"/visits\").await.1, \"0\");\n        });\n    }\n}\n",
+    "task": "Implement `record_visit` (lock, add one, return the new count), `count_visits` (return the count unchanged) and `greet` (return the stored greeting). Run until `axum-shared-state: all checks passed`: the checks include a cloned router that shares the count and a second router with its own fresh state.",
+    "success": "Counts go 0, 1, 2, 3, 4 across the router and its clone, the separate router stays at 0, and both unit tests pass.",
+    "question": "State is `#[derive(Clone)] struct AppState { visits: u64 }`, and a handler does `state.visits += 1`. What do later requests see?",
+    "answers": [
+      "The incremented value, because State is shared by reference",
+      "The original value: each request gets its own clone, so the change is lost",
+      "A compile error, because State can never be mutable"
+    ],
+    "correctAnswer": 1,
+    "feedback": "`State` hands each request a clone. Only data behind a shared pointer such as `Arc<Mutex<u64>>` survives the request.",
+    "recall": [
+      {
+        "question": "What does `.with_state(state)` change about a Router's type, and why must it come before `oneshot`?",
+        "answer": "It turns `Router<AppState>`, a router still missing its state, into `Router<()>`, which implements `Service` and can be called. Without it the handlers that extract `State<AppState>` have no state, and the code does not compile."
+      },
+      {
+        "question": "When is `std::sync::Mutex` the right lock inside an Axum handler, and when would you need an async mutex?",
+        "answer": "Use the std Mutex when you lock, change and unlock without an `.await` in between, as this lab does. Holding a lock across an `.await` needs an async-aware lock such as Tokio's mutex (its `sync` feature), or a design that avoids it."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Router state is a single shared object passed by reference to every handler.",
+    "correction": "The state is cloned per request; sharing comes from `Arc` inside it, and mutation goes through a lock such as `Mutex`.",
+    "traceSteps": [
+      {
+        "title": "Attach",
+        "detail": "`with_state(state)` turns `Router<AppState>` into a servable `Router<()>`."
+      },
+      {
+        "title": "Clone",
+        "detail": "Each request's `State` extractor clones `AppState`; the `Arc` fields point at the same counter."
+      },
+      {
+        "title": "Lock briefly",
+        "detail": "The handler locks, increments and drops the guard before returning, with no `.await` in between."
+      }
+    ],
+    "transferChallenge": "Add a `last_visitor: Arc<Mutex<Option<String>>>` field filled from a POST body, and write a test that proves a cloned router sees the value while a router built from fresh state does not.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Typed Path, Body and Query Extractors",
+        "concept": "Extractors parse the request before the handler body runs"
+      },
+      {
+        "direction": "next",
+        "title": "Status, Headers and Bodies with IntoResponse",
+        "concept": "Tuples, StatusCode and your own types become responses"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "Sharing state with handlers",
+      "url": "https://docs.rs/axum/0.8.9/axum/index.html#sharing-state-with-handlers"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-shared-state.png",
+    "alt": "Diagram for Shared State with State and Arc: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Three POSTs share one Arc-backed counter, and the caller's own clone of the state sees the final count of 3."
+  },
+  "contentDigest": "379e3da60bd540629ebdd8cf6a24322fe46a6fd8c3b0ad556bc9f9b135da33ea"
+}

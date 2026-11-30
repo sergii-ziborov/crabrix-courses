@@ -1,0 +1,92 @@
+{
+  "challenge": {
+    "lessonID": "axum-route-matching",
+    "patternID": "axum-route-matching",
+    "projectName": "axum-route-matching-lab",
+    "source": "pub fn resolve(routes: &[(&str, &str)], method: &str, path: &str) -> (u16, Vec<(String, String)>) {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\nconst ROUTES: [(&str, &str); 7] = [(\"GET\", \"/tasks\"), (\"POST\", \"/tasks\"), (\"GET\", \"/tasks/{id}\"), (\"DELETE\", \"/tasks/{id}\"), (\"GET\", \"/tasks/new\"), (\"GET\", \"/users/{user}/tasks/{id}\"), (\"GET\", \"/files/{*path}\")];\nfn caps(pairs: &[(&str, &str)]) -> Vec<(String, String)> {\n    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()\n}\nfn main() {\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks/42\"), (200, caps(&[(\"id\", \"42\")])), \"case 1\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks?limit=5\"), (200, caps(&[])), \"case 2\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks/new\"), (200, caps(&[])), \"case 3\");\nassert_eq!(solution::resolve(&ROUTES, \"POST\", \"/tasks/new\"), (405, caps(&[])), \"case 4\");\nassert_eq!(solution::resolve(&ROUTES, \"PUT\", \"/tasks/42\"), (405, caps(&[])), \"case 5\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks/\"), (404, caps(&[])), \"case 6\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/users/ann/tasks/7\"), (200, caps(&[(\"user\", \"ann\"), (\"id\", \"7\")])), \"case 7\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/files/docs/a.txt\"), (200, caps(&[(\"path\", \"docs/a.txt\")])), \"case 8\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/files/\"), (404, caps(&[])), \"case 9\");\nassert_eq!(solution::resolve(&ROUTES, \"HEAD\", \"/tasks/9\"), (200, caps(&[(\"id\", \"9\")])), \"case 10\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/Tasks\"), (404, caps(&[])), \"case 11\");\nassert_eq!(solution::resolve(&[], \"GET\", \"/\"), (404, caps(&[])), \"case 12\");\nprintln!(\"PASS axum-route-matching\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "solution::resolve(&routes, \"GET\", \"/tasks/42\")",
+        "expectedAnswer": "(200, [(\"id\", \"42\")])"
+      },
+      {
+        "kind": "normalisation",
+        "input": "solution::resolve(&routes, \"GET\", \"/tasks?limit=5\")",
+        "expectedAnswer": "(200, [])"
+      },
+      {
+        "kind": "semantic",
+        "input": "solution::resolve(&routes, \"GET\", \"/tasks/new\")",
+        "expectedAnswer": "(200, [])"
+      },
+      {
+        "kind": "semantic",
+        "input": "solution::resolve(&routes, \"POST\", \"/tasks/new\")",
+        "expectedAnswer": "(405, [])"
+      },
+      {
+        "kind": "semantic",
+        "input": "solution::resolve(&routes, \"PUT\", \"/tasks/42\")",
+        "expectedAnswer": "(405, [])"
+      },
+      {
+        "kind": "boundary",
+        "input": "solution::resolve(&routes, \"GET\", \"/tasks/\")",
+        "expectedAnswer": "(404, [])"
+      },
+      {
+        "kind": "semantic",
+        "input": "solution::resolve(&routes, \"GET\", \"/users/ann/tasks/7\")",
+        "expectedAnswer": "(200, [(\"user\", \"ann\"), (\"id\", \"7\")])"
+      },
+      {
+        "kind": "semantic",
+        "input": "solution::resolve(&routes, \"GET\", \"/files/docs/a.txt\")",
+        "expectedAnswer": "(200, [(\"path\", \"docs/a.txt\")])"
+      },
+      {
+        "kind": "boundary",
+        "input": "solution::resolve(&routes, \"GET\", \"/files/\")",
+        "expectedAnswer": "(404, [])"
+      },
+      {
+        "kind": "semantic",
+        "input": "solution::resolve(&routes, \"HEAD\", \"/tasks/9\")",
+        "expectedAnswer": "(200, [(\"id\", \"9\")])"
+      },
+      {
+        "kind": "adversarial",
+        "input": "solution::resolve(&routes, \"GET\", \"/Tasks\")",
+        "expectedAnswer": "(404, [])"
+      },
+      {
+        "kind": "boundary",
+        "input": "solution::resolve(&[], \"GET\", \"/\")",
+        "expectedAnswer": "(404, [])"
+      }
+    ],
+    "expectedOutput": "PASS axum-route-matching\n",
+    "requiredSourceFragments": [
+      "pub fn resolve"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "std-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS axum-route-matching\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn resolve"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

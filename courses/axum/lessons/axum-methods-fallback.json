@@ -1,0 +1,84 @@
+{
+  "id": "axum-methods-fallback",
+  "parentID": "axum-routing",
+  "order": 1,
+  "title": "Methods, 405 and the Fallback 404",
+  "concept": "Chain methods on one path; send unmatched paths to an explicit fallback",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Combine several methods on one path, observe Axum's automatic 405 with an `allow` header, and replace the default 404 with your own fallback.",
+    "rule": "A known path with an unsupported method is 405 Method Not Allowed; an unknown path goes to the fallback, which must set 404 itself.",
+    "explanation": "`route` takes a path and a `MethodRouter`. `get(list_tasks).post(create_task)` builds one MethodRouter that answers GET and POST on the same path. Calling `route` again for the same path with a different method merges into the same MethodRouter, but registering the same method twice panics with an overlapping-route error, so chaining is the clearer habit. A GET route also answers HEAD: the handler runs and the body is dropped.\n\nWhen the path matches but the method does not, the MethodRouter answers 405 Method Not Allowed and lists what it accepts in the `allow` header, for example `GET,HEAD,POST`. You get this for free, and the lab checks it. The std-only lab Route Method and Path Together in Cargo & Real Projects states the same rule by hand: resolve the resource first, then the method.\n\nWhen no path matches, the Router calls its fallback. Without one it answers an empty 404. `.fallback(not_found)` installs any handler, and that handler can take extractors: `Method` and `Uri` give the method and target of the unmatched request. Watch the return type. A handler that returns only a `String` answers 200 OK, whatever its name says. A fallback meant as not found must return the status itself, for example `(StatusCode::NOT_FOUND, message)`; the 200 version is this lab's wrong variant. Use `uri.path()` rather than the whole URI so a query string does not leak into the message.\n\nMatching is exact and case-sensitive: /Tasks and /tasks/ are different paths from /tasks and fall through to the fallback. The query string is not part of the path, so /tasks?limit=5 still matches /tasks.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test fallback` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::Body,\n    http::{header, Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nfn main() {\n    let app: Router = Router::new()\n        .route(\n            \"/items\",\n            get(|| async { \"all items\" }).post(|| async { StatusCode::CREATED }),\n        )\n        .fallback(|| async { (StatusCode::NOT_FOUND, \"nothing here\") });\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for (method, uri) in [\n            (\"GET\", \"/items\"),\n            (\"POST\", \"/items\"),\n            (\"PATCH\", \"/items\"),\n            (\"GET\", \"/elsewhere\"),\n        ] {\n            let request = Request::builder()\n                .method(method)\n                .uri(uri)\n                .body(Body::empty())\n                .unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let allow = response.headers().get(header::ALLOW).cloned();\n            println!(\"{method} {uri} -> {} allow={allow:?}\", response.status());\n        }\n    });\n}\n",
+    "exampleCaption": "GET and POST share /items; PATCH gets 405 with an allow header, and an unknown path reaches the fallback 404.",
+    "practiceCode": "//! Lab: one path, several methods, an automatic 405 and an explicit 404.\nuse axum::{\n    body::{to_bytes, Body},\n    http::{header, Method, Request, StatusCode, Uri},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nasync fn list_tasks() -> &'static str {\n    \"no tasks yet\"\n}\n\nasync fn create_task() -> (StatusCode, &'static str) {\n    todo!(\"answer 201 Created with the body created\")\n}\n\nasync fn health() -> &'static str {\n    \"ok\"\n}\n\nasync fn not_found(method: Method, uri: Uri) -> (StatusCode, String) {\n    todo!(\"answer 404 with: no route for METHOD /path\")\n}\n\nfn app() -> Router {\n    Router::new()\n        // TODO: add POST /tasks -> create_task to the same route\n        // and install not_found as the fallback.\n        .route(\"/tasks\", get(list_tasks))\n        .route(\"/health\", get(health))\n}\n\n/// Status, `allow` header (if any) and body text of one in-memory request.\nasync fn send(app: &Router, method: &str, uri: &str) -> (StatusCode, String, String) {\n    let request = Request::builder()\n        .method(method)\n        .uri(uri)\n        .body(Body::empty())\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let allow = response\n        .headers()\n        .get(header::ALLOW)\n        .map(|value| value.to_str().unwrap().to_owned())\n        .unwrap_or_default();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, allow, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let app = app();\n        let checks = [\n            (\"GET\", \"/tasks\", StatusCode::OK, \"\", \"no tasks yet\"),\n            (\"POST\", \"/tasks\", StatusCode::CREATED, \"\", \"created\"),\n            (\n                \"DELETE\",\n                \"/tasks\",\n                StatusCode::METHOD_NOT_ALLOWED,\n                \"GET,HEAD,POST\",\n                \"\",\n            ),\n            (\n                \"POST\",\n                \"/health\",\n                StatusCode::METHOD_NOT_ALLOWED,\n                \"GET,HEAD\",\n                \"\",\n            ),\n            (\n                \"GET\",\n                \"/missing\",\n                StatusCode::NOT_FOUND,\n                \"\",\n                \"no route for GET /missing\",\n            ),\n            (\n                \"PUT\",\n                \"/tasks/7?x=1\",\n                StatusCode::NOT_FOUND,\n                \"\",\n                \"no route for PUT /tasks/7\",\n            ),\n        ];\n        for (method, uri, status, allow, body) in checks {\n            let actual = send(&app, method, uri).await;\n            let expected = (status, allow.to_owned(), body.to_owned());\n            assert_eq!(actual, expected, \"{method} {uri}\");\n            println!(\"{method} {uri} -> {} allow=[{}]\", actual.0, actual.1);\n        }\n    });\n    println!(\"axum-methods-fallback: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn wrong_method_on_a_known_path_is_405_with_allow() {\n        let (status, allow, _) = run(send(&app(), \"DELETE\", \"/tasks\"));\n        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);\n        assert_eq!(allow, \"GET,HEAD,POST\");\n    }\n\n    #[test]\n    fn unknown_path_reaches_the_fallback() {\n        let (status, _, body) = run(send(&app(), \"GET\", \"/nope\"));\n        assert_eq!(status, StatusCode::NOT_FOUND);\n        assert_eq!(body, \"no route for GET /nope\");\n    }\n}\n",
+    "task": "Chain POST /tasks (201, body `created`) onto the existing GET route, implement `not_found` to answer 404 with `no route for METHOD /path`, and install it with `.fallback`. Run until `axum-methods-fallback: all checks passed` appears, then run `cargo test`.",
+    "success": "DELETE /tasks and POST /health answer 405 with the right `allow` lists, unknown paths answer your 404 text, and both unit tests pass.",
+    "question": "The router has `.route(\"/tasks\", get(list).post(create))` and a fallback. What does DELETE /tasks get?",
+    "answers": [
+      "404 from the fallback, because no DELETE route exists",
+      "200 with an empty body",
+      "405 with `allow: GET,HEAD,POST`"
+    ],
+    "correctAnswer": 2,
+    "feedback": "The path matched, so the MethodRouter answers 405 and lists the allowed methods. The fallback runs only when no path matches.",
+    "recall": [
+      {
+        "question": "Why does a fallback written as `async fn not_found() -> String` break a 404 contract?",
+        "answer": "`String` implements `IntoResponse` as 200 OK with a text body. The fallback only decides which handler runs; the status comes from what it returns, so return `(StatusCode::NOT_FOUND, text)`."
+      },
+      {
+        "question": "What happens with `.route(\"/a\", get(x)).route(\"/a\", post(y))`, and with `.route(\"/a\", get(x)).route(\"/a\", get(z))`?",
+        "answer": "The first merges into one MethodRouter that serves GET and POST. The second panics while the router is built, because GET is registered twice for the same path."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Any request that the router cannot serve should be a 404.",
+    "correction": "404 means the path is unknown; 405 means the path exists without that method, and Axum adds the `allow` header for you.",
+    "traceSteps": [
+      {
+        "title": "Match the path",
+        "detail": "The Router looks up /tasks; an unknown path such as /missing goes straight to the fallback."
+      },
+      {
+        "title": "Match the method",
+        "detail": "The MethodRouter for /tasks has GET, HEAD and POST; DELETE gets 405 with that list in `allow`."
+      },
+      {
+        "title": "Fallback status",
+        "detail": "The fallback's return value decides the status, so it returns `StatusCode::NOT_FOUND` explicitly."
+      }
+    ],
+    "transferChallenge": "Add an OPTIONS handler for /tasks that returns 204 and an `allow` header you write yourself, then compare it with the automatic header on a 405 response.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "A Router You Can Call Without a Socket",
+        "concept": "Handlers become services; oneshot sends one request in memory"
+      },
+      {
+        "direction": "next",
+        "title": "How Captures and Wildcards Match a Path",
+        "concept": "Static segments beat captures, captures beat wildcards, then the method decides"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "Router::fallback",
+      "url": "https://docs.rs/axum/0.8.9/axum/struct.Router.html#method.fallback"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-methods-fallback.png",
+    "alt": "Diagram for Methods, 405 and the Fallback 404: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "GET and POST share /items; PATCH gets 405 with an allow header, and an unknown path reaches the fallback 404."
+  },
+  "contentDigest": "92bfa38775fb8c6d4e4d026c379a01ca47caa1487c991c4827d8d0e6a5c23182"
+}
