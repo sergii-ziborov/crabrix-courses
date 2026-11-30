@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-schema-constraints",
+  "parentID": "sqlite-foundations",
+  "order": 1,
+  "title": "Constraints Guard Every Write",
+  "concept": "NOT NULL, CHECK, UNIQUE, DEFAULT and STRICT reject bad rows from every writer",
+  "minutes": 20,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "Put each rule about valid data into the table definition, so the terminal, the database browser and every build of your program are held to it.",
+    "rule": "Every invariant the app relies on is a constraint: `NOT NULL` for required values, `CHECK` for ranges and formats, `UNIQUE` for natural keys and `DEFAULT` for values a writer may leave out.",
+    "explanation": "Your Rust code is only one of the writers. The terminal, the database browser, an older build of the app and next month's migration all write to the same file. A rule that lives only in Rust is skipped by all of them. A constraint in `CREATE TABLE` is checked by SQLite on every `INSERT` and `UPDATE`, whoever sends it; a statement that breaks it fails with an error such as `CHECK constraint failed: per_week BETWEEN 1 AND 7` and changes no row.\n\nThe worked example defines `habits`. `NOT NULL` makes the name required. `UNIQUE` makes a second habit called `Read` fail with `UNIQUE constraint failed: habits.name`. The comparison is exact, so `Read` and `read` are different names; declare the column `COLLATE NOCASE` if they should collide, keeping in mind that NOCASE folds ASCII letters only. `CHECK (per_week BETWEEN 1 AND 7)` keeps a range, and `DEFAULT 7` fills the value when an `INSERT` leaves the column out. SQLite has no boolean type: store a flag as `INTEGER` with `CHECK (archived IN (0, 1))`.\n\nOrdinary SQLite tables use type affinity: a column declared `INTEGER` converts what it can and stores anything else as given, so the text `'x'` can end up in it. Writing `STRICT` after the closing parenthesis (SQLite 3.37 and newer) makes the declared type binding. In the example, `'3'` is converted to the integer 3, while `'x'` fails with `cannot store TEXT value in INTEGER column habits.per_week`. STRICT tables accept only `INTEGER`, `REAL`, `TEXT`, `BLOB` and `ANY` as column types.\n\nMirror a constraint in Rust when you want a friendly message, never instead of the constraint. The two can disagree at the edges, and the example shows where: SQLite's `trim()` removes spaces only, so a name consisting of one tab passes `length(trim(name)) BETWEEN 1 AND 60`, while Rust's `str::trim` removes every kind of Unicode whitespace and rejects it. A stricter Rust check is harmless, but the database has the last word, so write the CHECK to say what you really mean; `trim(name, ' ' || char(9, 10, 13))` also strips tabs and line breaks.\n\nDecide constraints when the table is created. SQLite cannot add a constraint to an existing column, and through the Crabrix host even `ALTER TABLE … ADD COLUMN` with a `CHECK` is refused, so a later change means a table rebuild, which this course teaches in the migration unit.\n\nTerminal practice: Save the example schema as `migrations/001.sql` and run `sqlite3 app.db .read migrations/001.sql`. Run `sqlite3 app.db \"INSERT INTO habits (name) VALUES ('Read')\"` twice and read the second error. Try `per_week` 0, then the text `'x'`, then `UPDATE habits SET per_week = 9`. Open the database from the project's file list and look at the rows in the Data tab.",
+    "exampleCode": "const SCHEMA: &str = \"\\\nCREATE TABLE habits (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) BETWEEN 1 AND 60),\n    per_week INTEGER NOT NULL DEFAULT 7 CHECK (per_week BETWEEN 1 AND 7),\n    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))\n) STRICT;\";\n\n// A friendly message before the write; the CHECK above stays the last word.\nfn name_problem(name: &str) -> Option<&'static str> {\n    let trimmed = name.trim();\n    if trimmed.is_empty() {\n        Some(\"Give the habit a name.\")\n    } else if trimmed.chars().count() > 60 {\n        Some(\"Keep the name under 61 characters.\")\n    } else {\n        None\n    }\n}\n\nfn main() {\n    println!(\"{SCHEMA}\");\n    for name in [\"Read 🦀\", \"   \", \"\\t\", &\"x\".repeat(61)] {\n        println!(\"{:?} -> {:?}\", name, name_problem(name));\n    }\n}\n",
+    "exampleCaption": "The schema rejects a missing, duplicate or out-of-range habit; the Rust check only adds a friendlier message, and it treats a lone tab differently from SQLite's `trim()`.",
+    "practiceCode": "// One check-in per habit per day; `day` must look like 2026-11-30.\nconst CHECKINS: &str = \"\\\nCREATE TABLE checkins (\n    habit_id INTEGER NOT NULL,\n    day TEXT NOT NULL\n    -- add a CHECK on the shape of day and a UNIQUE rule\n) STRICT;\";\n\nfn main() {\n    println!(\"{CHECKINS}\");\n}\n",
+    "task": "Complete the `checkins` table in `practiceCode`: `day` must look like `2026-11-30` (use `GLOB` with digit classes) and a habit can be checked in at most once per day (a table-level `UNIQUE (habit_id, day)`). Apply it with `sqlite3 app.db .read` and show three failing inserts: a NULL day, `30/11/2026` and a duplicate check-in.",
+    "success": "Valid check-ins insert; each of the three bad inserts fails with its own constraint error and the table keeps exactly the valid rows.",
+    "question": "The `habits` table from the example holds one habit. What happens when you run `sqlite3 app.db \"UPDATE habits SET per_week = 9\"` in the terminal?",
+    "answers": [
+      "The row is updated, because the terminal does not go through your Rust validation",
+      "The value is clamped to 7, the largest allowed value",
+      "SQLite rejects the statement with a CHECK constraint error and no row changes",
+      "The value is replaced by the column's DEFAULT"
+    ],
+    "correctAnswer": 2,
+    "feedback": "A constraint is part of the table, so SQLite checks it for every writer: the terminal, the browser and any build of your program. The failing statement changes nothing.",
+    "recall": [
+      {
+        "question": "Why can a column declared `INTEGER` in an ordinary, non-STRICT SQLite table end up holding the text `'abc'`?",
+        "answer": "Ordinary tables use type affinity: SQLite converts a value when it can and otherwise stores it as given. Declare the table `STRICT`, or add a CHECK such as `typeof(x) = 'integer'`, to reject it."
+      },
+      {
+        "question": "Which writes does this column definition reject, and which surprising ones does it allow?",
+        "code": "name TEXT NOT NULL UNIQUE\n    CHECK (length(trim(name)) BETWEEN 1 AND 60)",
+        "answer": "It rejects NULL, an empty or all-space name, more than 60 characters and an exact duplicate. It allows `Read` next to `read`, because the comparison is case-sensitive, and a name that is only a tab, because `trim()` strips spaces only."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“Validating input in Rust is enough; constraints in the table are redundant.”",
+    "correction": "Rust validation covers one writer. Constraints cover every writer, including the terminal, the browser, old builds and migrations, and they are checked inside the very statement that writes.",
+    "traceSteps": [
+      {
+        "title": "Required",
+        "detail": "Leaving out `name` fails with `NOT NULL constraint failed: habits.name`."
+      },
+      {
+        "title": "Range and uniqueness",
+        "detail": "`per_week` 9 breaks the CHECK and a second `Read` breaks `UNIQUE`; `Read` and `read` are both accepted."
+      },
+      {
+        "title": "Types",
+        "detail": "In the `STRICT` table `'3'` is stored as the integer 3 and `'x'` is rejected; an ordinary table would store `'x'` as text."
+      }
+    ],
+    "transferChallenge": "Add a `color` column that accepts only `#` followed by six hexadecimal digits, write the CHECK, and prove it with one valid and three invalid values in the terminal.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Your App's Database in Crabrix",
+        "concept": "One SQLite file, three ways in"
+      },
+      {
+        "direction": "previous",
+        "title": "Make Invalid Rows Impossible",
+        "concept": "Enforce domain invariants in a real database"
+      },
+      {
+        "direction": "next",
+        "title": "Values Travel as Parameters",
+        "concept": "Placeholders, typed values and allowlists"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "CREATE TABLE and its constraints",
+      "url": "https://www.sqlite.org/lang_createtable.html"
+    },
+    {
+      "title": "STRICT tables",
+      "url": "https://www.sqlite.org/stricttables.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-schema-constraints.png",
+    "alt": "Diagram for Constraints Guard Every Write: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The schema rejects a missing, duplicate or out-of-range habit; the Rust check only adds a friendlier message, and it treats a lone tab differently from SQLite's `trim()`."
+  },
+  "contentDigest": "0ad39c554aad2ab4631d4f68e79d2ade646db3aac04f8f309ba3d1a05809b02a"
+}

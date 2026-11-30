@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-bound-parameters",
+  "parentID": "sqlite-foundations",
+  "order": 2,
+  "title": "Values Travel as Parameters",
+  "concept": "`?1` placeholders, typed JSON values and allowlists for identifiers",
+  "minutes": 20,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "Send SQL text and values separately: the statement holds `?1`, `?2` placeholders and the host binds each value from the `params` array with its JSON type.",
+    "rule": "Never build SQL text from data. Put each value in a numbered parameter, send numbers as JSON numbers, and choose identifiers such as sort columns from a fixed list in Rust.",
+    "explanation": "When a title like `x'); DROP TABLE tasks; --` is pasted into SQL text, its quote ends the string and the rest becomes SQL. A bound parameter cannot do that. SQLite compiles the statement first, with `?1` as an empty slot, and the value is attached afterwards as data. The same statement then works for `Ada's task`, for emoji and for text that looks like SQL, and nothing ever needs escaping.\n\nWith the Crabrix host the request is JSON: `{\"sql\": \"INSERT INTO tasks (title, due, estimate) VALUES (?1, ?2, ?3)\", \"params\": [\"x'); DROP TABLE tasks; --\", null, 25]}`. The host binds a JSON string as TEXT, a whole number as a 64-bit INTEGER, a fractional number as REAL and `null` as NULL. Prefer numbered parameters: `?1` may appear several times in one statement and still takes one value. The number of values must equal the highest parameter number, otherwise the host answers `The SQL parameter count does not match the supplied values.`, and a call that carries parameters must contain exactly one statement.\n\nTypes matter. The JSON string `\"41\"` and the number `41` are different values: `SELECT ?1 = 41` returns 0 for the string and 1 for the number. When the other side of a comparison is a column declared `INTEGER`, SQLite converts the text first, so `WHERE x = ?1` happens to match either way, but an expression without such a column does not. Send numbers as JSON numbers and you never have to remember where the conversion applies.\n\nPlaceholders stand for values only. A table name, a column name, `ASC` or `DESC` cannot be bound: `ORDER BY ?1` sorts every row by the same constant and leaves the order unspecified. When a user picks the sort order, map the choice to one of a few fixed SQL fragments in Rust, as `sort_column` does with a `match`, and fall back to a safe default for anything else. `LIMIT` and `OFFSET` take values, so they can be parameters.\n\nDesktop libraries work the same way: rusqlite's `conn.execute(\"INSERT INTO tasks (title) VALUES (?1)\", rusqlite::params![title])` and SQLx's `sqlx::query(\"… ?1\").bind(title)` keep the value out of the SQL text. In every case, `format!` belongs only around trusted constants and numbers your Rust code has already parsed.\n\nTerminal practice: The terminal takes SQL text only, which makes it a good place to see the difference. Run `sqlite3 app.db \"SELECT 'x'' OR 1=1 --' AS title\"` and notice that the doubled quote keeps everything inside one string. Then run `sqlite3 app.db \"SELECT 'a50%b' LIKE '%50!%%' ESCAPE '!'\"` and compare the result with the same pattern without `!`.",
+    "exampleCode": "// Values for the host's \"params\" array: JSON string, number or null.\nenum Value<'a> {\n    Text(&'a str),\n    Integer(i64),\n    Null,\n}\n\nfn quote(text: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in text.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\nfn request(sql: &str, params: &[Value]) -> String {\n    let params: Vec<String> = params\n        .iter()\n        .map(|value| match value {\n            Value::Text(text) => quote(text),\n            Value::Integer(number) => number.to_string(),\n            Value::Null => \"null\".to_owned(),\n        })\n        .collect();\n    format!(\"{{\\\"sql\\\":{},\\\"params\\\":[{}]}}\", quote(sql), params.join(\",\"))\n}\n\n// Identifiers cannot be parameters: choose them from a fixed list instead.\nfn sort_column(choice: &str) -> &'static str {\n    match choice {\n        \"name\" => \"name\",\n        \"newest\" => \"created_at DESC\",\n        _ => \"id\",\n    }\n}\n\nfn main() {\n    let title = \"x'); DROP TABLE tasks; --\";\n    let insert = \"INSERT INTO tasks (title, due, estimate) VALUES (?1, ?2, ?3)\";\n    println!(\"{}\", request(insert, &[Value::Text(title), Value::Null, Value::Integer(25)]));\n    let list = format!(\"SELECT id, title FROM tasks ORDER BY {} LIMIT ?1\", sort_column(\"name; DROP TABLE tasks\"));\n    println!(\"{}\", request(&list, &[Value::Integer(20)]));\n}\n",
+    "exampleCaption": "The hostile title travels in `params` as plain data next to a JSON `null` and a number; the sort column comes from a fixed `match`, so injected text never reaches the SQL.",
+    "practiceCode": "const SEARCH: &str = \"SELECT id, title FROM tasks WHERE title LIKE '%' || ?1 || '%' ESCAPE '!' LIMIT ?2\";\n\n// Prefix `!`, `%` and `_` with `!` so they match literally.\nfn escape_like(term: &str) -> String {\n    term.to_owned()\n}\n\nfn main() {\n    println!(\"{SEARCH}\");\n    for term in [\"50%\", \"snake_case\", \"wow!\"] {\n        println!(\"{term:?} -> {:?}\", escape_like(term));\n    }\n}\n",
+    "task": "Finish `escape_like` in `practiceCode` so `!`, `%` and `_` in a search term match literally when used with `LIKE '%' || ?1 || '%' ESCAPE '!'`: prefix each of them with `!`. Print the escaped form of `50%`, `snake_case` and `wow!`, then check two of the patterns in the terminal with literal values.",
+    "success": "`50%` becomes `50!%`, `snake_case` becomes `snake!_case` and `wow!` becomes `wow!!`; in the terminal the escaped `50%` pattern matches `a50%b` and not `a50xb`.",
+    "question": "Your code sends `{\"sql\": \"SELECT ?1 = 41\", \"params\": [\"41\"]}`. What does the single result cell contain?",
+    "answers": [
+      "0, because the string is bound as TEXT and no column converts it, so it never equals the integer 41",
+      "1, because SQLite converts every parameter to a number",
+      "An error, because parameters cannot be compared",
+      "NULL"
+    ],
+    "correctAnswer": 0,
+    "feedback": "A JSON string is bound as TEXT. Without a column's INTEGER affinity to convert it, TEXT and INTEGER compare unequal. Send `41` as a JSON number.",
+    "recall": [
+      {
+        "question": "Why does binding the text `created_at` to `ORDER BY ?1` not sort by the `created_at` column?",
+        "answer": "A parameter is a value, so `ORDER BY ?1` sorts by the same constant text for every row and the order stays unspecified. Identifiers and keywords cannot be bound; pick the column from a fixed list in Rust with `match`."
+      },
+      {
+        "question": "The host rejects this request. What is wrong, and how do you fix it?",
+        "code": "{\"sql\": \"INSERT INTO tags (name) VALUES (?1); INSERT INTO tags (name) VALUES (?2)\",\n \"params\": [\"a\", \"b\"]}",
+        "answer": "The host binds parameters only for a call with exactly one statement, and the first statement has one slot while two values were sent. Use one statement, `INSERT INTO tags (name) VALUES (?1), (?2)`, or two calls."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“Escaping quotes in the text is as good as binding.”",
+    "correction": "Escaping must be right for every character in every context, forever. A bound value is never parsed as SQL, so there is nothing to get wrong, and it also keeps its type.",
+    "traceSteps": [
+      {
+        "title": "Compile the shape",
+        "detail": "SQLite prepares `INSERT INTO tasks (title, due, estimate) VALUES (?1, ?2, ?3)` with three empty slots."
+      },
+      {
+        "title": "Bind typed values",
+        "detail": "The host binds the hostile title as TEXT, `null` as NULL and `25` as INTEGER; none of them is parsed."
+      },
+      {
+        "title": "Choose identifiers in Rust",
+        "detail": "`sort_column(\"name; DROP TABLE tasks\")` falls through to `id`, so only fixed fragments ever reach `ORDER BY`."
+      }
+    ],
+    "transferChallenge": "Write `fn page_request(after_id: i64, limit: i64) -> String` for keyset pagination (`WHERE id > ?1 ORDER BY id LIMIT ?2`) that sends both values as JSON numbers, and explain why `OFFSET` gets slower on later pages while this does not.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Constraints Guard Every Write",
+        "concept": "NOT NULL, CHECK, UNIQUE, DEFAULT and STRICT"
+      },
+      {
+        "direction": "previous",
+        "title": "Bind Values Instead of SQL Syntax",
+        "concept": "Keep untrusted text in a parameter slot"
+      },
+      {
+        "direction": "next",
+        "title": "All or Nothing: Transactions",
+        "concept": "BEGIN IMMEDIATE … COMMIT and rollback"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "SQL parameters",
+      "url": "https://www.sqlite.org/lang_expr.html"
+    },
+    {
+      "title": "Datatypes and affinity",
+      "url": "https://www.sqlite.org/datatype3.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-bound-parameters.png",
+    "alt": "Diagram for Values Travel as Parameters: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The hostile title travels in `params` as plain data next to a JSON `null` and a number; the sort column comes from a fixed `match`, so injected text never reaches the SQL."
+  },
+  "contentDigest": "6ac8ace34c382dc9d9269ef908f871bae2073a603e1eebd9677a13ff89dee735"
+}

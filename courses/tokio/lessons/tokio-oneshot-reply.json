@@ -1,0 +1,79 @@
+{
+  "concept": "An actor task, a reply channel per request, and the three ways a call can fail",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Cooperative scheduling, heartbeat traces, chunked work with yield_now, desktop spawn_blocking",
+        "direction": "previous",
+        "title": "Blocking Code Stalls a Current-Thread Runtime"
+      },
+      {
+        "concept": "Event traces, bounded watchdogs, sender counts, and the Crabrix debugger's active poll stack",
+        "direction": "next",
+        "title": "Finding a Stuck Task"
+      }
+    ],
+    "correction": "A dropped receiver means the caller stopped waiting. The actor discards that reply and keeps serving the other callers.",
+    "misconception": "If the reply cannot be delivered, the actor has failed and should stop.",
+    "traceSteps": [
+      {
+        "detail": "`add` creates a `oneshot` pair, sends `Add` with the sender, and awaits the receiver.",
+        "title": "Request"
+      },
+      {
+        "detail": "The actor updates its total and answers on the `oneshot`: 5, then 15, then 35.",
+        "title": "Serve"
+      },
+      {
+        "detail": "The caller of `Add { amount: 100 }` drops its receiver; the actor's send fails and is ignored.",
+        "title": "Abandoned"
+      },
+      {
+        "detail": "All senders are gone, `recv` returns `None`, and the actor returns 135.",
+        "title": "Stop"
+      }
+    ],
+    "transferChallenge": "Add a `Reset { reply }` command that returns the old total. Then make the actor check `reply.is_closed()` before doing expensive work, and name the case where that saves something."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-oneshot-reply",
+  "illustration": {
+    "alt": "Diagram for Request and Response with oneshot: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The request carries its own `oneshot::Sender`; the server answers once and ignores a caller that has gone.",
+    "path": "media/tokio-oneshot-reply.png"
+  },
+  "minutes": 20,
+  "order": 0,
+  "parentID": "tokio-production",
+  "title": "Request and Response with oneshot",
+  "writing": {
+    "answers": [
+      "`Ok(())`; the value waits until a new receiver appears",
+      "`Err(total)`: the value comes back, and the actor should ignore it and keep serving",
+      "It waits until the caller reconnects",
+      "It panics inside Tokio"
+    ],
+    "correctAnswer": 1,
+    "exampleCaption": "The request carries its own `oneshot::Sender`; the server answers once and ignores a caller that has gone.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::{mpsc, oneshot};\n\nstruct Ask {\n    question: String,\n    reply: oneshot::Sender<usize>,\n}\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (tx, mut rx) = mpsc::channel::<Ask>(8);\n        let server = tokio::spawn(async move {\n            while let Some(ask) = rx.recv().await {\n                // The caller may have given up: ignore a failed reply.\n                let _ = ask.reply.send(ask.question.len());\n            }\n        });\n        let (reply, answer) = oneshot::channel();\n        let question = \"how long?\".to_string();\n        tx.send(Ask { question, reply }).await.unwrap();\n        println!(\"answer: {}\", answer.await.unwrap());\n        drop(tx);\n        server.await.unwrap();\n    });\n}\n",
+    "explanation": "An `mpsc` queue carries requests in one direction. To get an answer back, put a `oneshot::Sender` in the request: the worker replies exactly once, and the caller awaits the matching `oneshot::Receiver`. This is the actor pattern. One task owns the state (a counter, a connection, a cache), other tasks talk to it only through messages, no `Mutex` is needed, and the bounded request queue gives backpressure on callers.\n\n`oneshot::channel()` returns a `Sender` and a `Receiver`. `Sender::send(value)` is synchronous and consumes the sender; it returns `Err(value)` when the receiver has been dropped. The `Receiver` is itself a future: it yields `Ok(value)`, or `Err(RecvError)` when the sender was dropped without sending (the actor exited, or forgot to answer). `Sender::is_closed()` and `closed().await` let a worker skip work whose caller has already gone, and `Receiver::try_recv()` checks without waiting.\n\nA call can fail in three places, and each needs its own handling. The request is not delivered: the request `send` returns `Err` because the actor has stopped. The reply never comes: the `oneshot` receiver returns `RecvError`. The caller gave up: the actor's `reply.send` returns `Err`. The last one is not the actor's failure. Ignore it (`let _ = reply.send(total);`) or log it, and keep serving. An `.unwrap()` there turns one impatient caller into a crashed actor, and on the device a panic ends the whole program.\n\nOn a desktop, `tokio::time::timeout(duration, response)` is the usual way a caller gives up: at the deadline the receiver is dropped and the actor sees its reply fail. The device profile has no timers, so bound waiting by design: a bounded request queue and an actor that always replies or drops the sender.\n\nA `oneshot` is also the right tool for any single event: \"ready\", \"done\", \"shutdown complete\". The final lab uses one as a milestone: the worker tells `main` exactly once that it has processed enough items, and `main` then sends the stop signal.\n\nImplement `counter_actor`: receive commands until `recv` returns `None`; for `Add` update the total and reply with it; for `Get` reply with the total; ignore failed replies; return the final total. The scenario includes a caller that drops its receiver before the answer arrives.\n\nTerminal practice: `cargo test abandoned` runs the test with the impatient caller; `grep -n \"oneshot\" src/main.rs` shows every place a reply channel is created or used.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-oneshot-reply: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "`oneshot::Sender::send` returns the value when nobody is listening. That is the caller's decision, not an actor failure, so the actor discards it and continues.",
+    "practiceCode": "while let Some(command) = commands.recv().await {\n    match command {\n        Command::Add { amount, reply } => {\n            total += amount;\n            reply.send(total).unwrap();\n        }\n        Command::Get { reply } => {\n            reply.send(total).unwrap();\n        }\n    }\n}",
+    "question": "The caller timed out and dropped its `oneshot::Receiver`. What does the actor's `reply.send(total)` return, and what should the actor do?",
+    "recall": [
+      {
+        "answer": "`Err(RecvError)`. The caller learns that no reply will ever come (the actor exited or skipped the answer) instead of waiting forever.",
+        "question": "What does awaiting a `oneshot::Receiver` return when the sender is dropped without sending?"
+      },
+      {
+        "answer": "`send` fails when the caller dropped its receiver, for example after a timeout. Unwrapping turns one impatient caller into a dead actor for everyone, and on the device the panic ends the whole program. Ignore or log the error instead.",
+        "question": "Why should an actor not call `.unwrap()` on `reply.send(value)`?"
+      }
+    ],
+    "rule": "A reply channel can fail on either side: the caller maps a missing reply to an error, and the actor ignores a reply nobody is waiting for.",
+    "success": "Run prints `replies [5, 15, 35, 135]`, final total 135, `late call Err(ActorStopped)` and `tokio-oneshot-reply: ok`.",
+    "summary": "Put a `oneshot::Sender` inside each request: one task owns the state, and every caller gets exactly one answer or a clear error.",
+    "task": "Implement `counter_actor`: serve `Add` and `Get` until every sender is gone, reply on each `oneshot`, ignore a reply whose receiver was dropped, and return the final total. Run until it prints `tokio-oneshot-reply: ok`, then run `cargo test`."
+  },
+  "contentDigest": "c48dc4f1f82fdc4056579f0080768d88f5cae2a72f8d828edc957f717f48a036"
+}

@@ -1,0 +1,57 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-migrate-v2",
+    "patternID": "sqlite-migrate-v2",
+    "projectName": "sqlite-migrate-v2-lab",
+    "source": "/// The SQL that upgrades a database at `current_version` to version 2, or `None`\n/// when this step does not apply. See the lesson task for the v2 schema.\npub fn migration_for(current_version: i64) -> Option<&'static str> {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\nfn db(sql: &str, params: &[&str], read_only: bool) -> String {\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        params.iter().map(|p| quote(p)).collect::<Vec<_>>().join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[&str], oracle: &str) {\n    assert_eq!(\n        db(sql, params, true),\n        db(oracle, &[], true),\n        \"query result differs from the independent oracle\"\n    );\n}\n\nfn rejects(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(failed(&result), \"SQLite accepted a write that v2 must reject: {sql}\");\n}\n\nconst NOTES: &str = \"SELECT id, title, body, archived FROM notes ORDER BY id\";\nconst V1_NOTES: &str = \"SELECT id, title, body FROM notes ORDER BY id\";\nconst V1_ORACLE: &str = \"SELECT 1 AS id, 'Groceries' AS title, 'milk, eggs' AS body UNION ALL SELECT 2, '  Trip plan  ', NULL UNION ALL SELECT 3, '   ', 'orphan body' UNION ALL SELECT 7, 'Ideas 🦀', 'it''s fine' UNION ALL SELECT 8, 'x', ''\";\nconst V2_ORACLE: &str = \"SELECT 1 AS id, 'Groceries' AS title, 'milk, eggs' AS body, 0 AS archived UNION ALL SELECT 2, 'Trip plan', '', 0 UNION ALL SELECT 3, 'Untitled', 'orphan body', 0 UNION ALL SELECT 7, 'Ideas 🦀', 'it''s fine', 0 UNION ALL SELECT 8, 'x', '', 0\";\nconst USED_ORACLE: &str = \"SELECT 1 AS id, 'Groceries' AS title, 'milk, eggs' AS body, 0 AS archived UNION ALL SELECT 2, 'Trip plan', '', 0 UNION ALL SELECT 3, 'Untitled', 'orphan body', 0 UNION ALL SELECT 7, 'Ideas 🦀', 'it''s fine', 1 UNION ALL SELECT 8, 'x', '', 0 UNION ALL SELECT 9, 'written by v2', '', 0\";\nconst TABLES: &str = \"SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name\";\nconst TABLES_ORACLE: &str = \"SELECT 'notes' AS name UNION ALL SELECT 'schema_migrations'\";\nconst VERSIONS: &str = \"SELECT version FROM schema_migrations ORDER BY version\";\nconst V1_SQL: &str = \"CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT)\";\n\nfn main() {\n    ok(\"CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL); INSERT INTO schema_migrations VALUES(1, '2026-01-05T09:00:00Z'); CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT); INSERT INTO notes VALUES(1, 'Groceries', 'milk, eggs'), (2, '  Trip plan  ', NULL), (3, '   ', 'orphan body'), (7, 'Ideas 🦀', 'it''s fine'), (8, 'x', '');\");\n    assert!(solution::migration_for(2).is_none(), \"a version 2 database needs no migration\");\n    assert!(solution::migration_for(3).is_none(), \"a newer database is left alone\");\n    let script = solution::migration_for(1).expect(\"a version 1 database needs the v2 migration\");\n\n    // A failure while recording version 2 must leave every v1 row and the v1 table intact.\n    ok(\"CREATE TRIGGER interrupt_v2 BEFORE INSERT ON schema_migrations WHEN NEW.version = 2 BEGIN SELECT RAISE(ABORT, 'interrupted migration'); END;\");\n    assert!(failed(&db(script, &[], false)), \"the migration must record version 2 in schema_migrations\");\n    same(V1_NOTES, &[], V1_ORACLE);\n    same(\"SELECT sql FROM sqlite_schema WHERE name = 'notes'\", &[], &format!(\"SELECT '{V1_SQL}' AS sql\"));\n    same(VERSIONS, &[], \"SELECT 1 AS version\");\n    ok(\"DROP TRIGGER interrupt_v2\");\n    same(TABLES, &[], TABLES_ORACLE);\n\n    // The real upgrade keeps every row, cleans its values and records the version.\n    ok(script);\n    same(NOTES, &[], V2_ORACLE);\n    same(VERSIONS, &[], \"SELECT 1 AS version UNION ALL SELECT 2\");\n    same(TABLES, &[], TABLES_ORACLE);\n    same(\"SELECT count(*) AS n FROM schema_migrations WHERE applied_at IS NULL OR applied_at = ''\", &[], \"SELECT 0 AS n\");\n\n    // Version 2 constraints protect every later write.\n    for invalid in [\n        \"INSERT INTO notes(title) VALUES('')\",\n        \"INSERT INTO notes(title) VALUES('   ')\",\n        \"INSERT INTO notes(title) VALUES(NULL)\",\n        \"INSERT INTO notes(title, body) VALUES('a', NULL)\",\n        \"INSERT INTO notes(title, archived) VALUES('a', 2)\",\n        \"INSERT INTO notes(title, archived) VALUES('a', NULL)\",\n        \"INSERT INTO notes(id, title) VALUES(1, 'duplicate id')\",\n        \"UPDATE notes SET title = ' ' WHERE id = 1\",\n    ] {\n        rejects(invalid);\n    }\n    ok(\"INSERT INTO notes(title) VALUES('written by v2')\");\n    ok(\"UPDATE notes SET archived = 1 WHERE id = 7\");\n    same(NOTES, &[], USED_ORACLE);\n\n    // Restart: the app reads version 2 and has nothing to run.\n    same(\"SELECT max(version) AS v FROM schema_migrations\", &[], \"SELECT 2 AS v\");\n    assert!(solution::migration_for(2).is_none(), \"the restart must not run the migration again\");\n\n    // A second app instance read version 1 before the first one finished: its late run changes nothing.\n    let _ = db(script, &[], false);\n    same(NOTES, &[], USED_ORACLE);\n    same(VERSIONS, &[], \"SELECT 1 AS version UNION ALL SELECT 2\");\n    same(TABLES, &[], TABLES_ORACLE);\n    println!(\"PASS sqlite-migrate-v2\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "migration_for(1) on the five-row v1 notes table",
+        "expectedAnswer": "5 rows kept with their ids: 'Trip plan' trimmed, blank title 'Untitled', NULL body '', archived 0; versions 1 and 2"
+      },
+      {
+        "kind": "boundary",
+        "input": "migration_for(2) and migration_for(3)",
+        "expectedAnswer": "None"
+      },
+      {
+        "kind": "semantic",
+        "input": "recording version 2 fails inside the script",
+        "expectedAnswer": "v1 table definition and all five rows unchanged"
+      },
+      {
+        "kind": "semantic",
+        "input": "blank title, NULL body, archived 2 and a duplicate id after v2",
+        "expectedAnswer": "rejected by SQLite"
+      },
+      {
+        "kind": "adversarial",
+        "input": "a late second run of the v1 script after note 7 was archived",
+        "expectedAnswer": "no row changes; versions stay 1 and 2; no extra tables"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-migrate-v2\n",
+    "requiredSourceFragments": [
+      "pub fn migration_for"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-migrate-v2\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn migration_for"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

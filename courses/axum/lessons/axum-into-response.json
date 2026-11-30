@@ -1,0 +1,85 @@
+{
+  "id": "axum-into-response",
+  "parentID": "axum-responses",
+  "order": 0,
+  "title": "Status, Headers and Bodies with IntoResponse",
+  "concept": "Tuples, StatusCode and your own types become responses",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Return status codes, headers and bodies as tuples, and implement `IntoResponse` for your own type so a handler can return it directly.",
+    "rule": "A handler returns anything that implements IntoResponse; in a tuple the status comes first, header parts in the middle and the body last.",
+    "explanation": "Axum converts a handler's return value with `IntoResponse`. Text types become 200 OK with `content-type: text/plain; charset=utf-8`. A `StatusCode` alone is a response with an empty body, which is right for 204 No Content. Tuples combine parts: `(StatusCode::CREATED, body)` sets the status; `(StatusCode::CREATED, [(header::LOCATION, \"/tasks/3\")], body)` also adds headers. In a tuple the status must come first and the body last, and anything in between must be a header part. Axum adds `content-length` for a complete body.\n\nWhen the same shape appears in several handlers, give it a type. The lab's `TaskView` implements `IntoResponse` once: it writes the JSON body, sets `content-type: application/json`, adds an `x-task-id` header and returns `Response`. Handlers then simply return `TaskView`, and the HTTP details live in one place.\n\nThe phone profile has no serde_json, so the lab builds JSON by hand with a small escaping function. Quotes and backslashes in a title must be escaped, or a title such as say \"hi\" would break the document; the std-only lab Encode a Valid JSON Boundary in Cargo & Real Projects goes deeper into escaping. On desktop you would enable Axum's `json` feature and return `Json(value)`, which serializes with serde and sets the content type for you.\n\n`impl IntoResponse` as a return type must still be one concrete type. If one branch returns a string and another a tuple, call `.into_response()` in each branch and return `Response`. A complete `Response` can also be built with `Response::builder()` when you need full control.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test json` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    http::{header, Request, StatusCode},\n    response::IntoResponse,\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n// A tuple is a response: status first, header pairs next, body last.\nasync fn export() -> impl IntoResponse {\n    (\n        StatusCode::OK,\n        [\n            (header::CONTENT_TYPE, \"text/csv\"),\n            (\n                header::CONTENT_DISPOSITION,\n                \"attachment; filename=\\\"tasks.csv\\\"\",\n            ),\n        ],\n        \"id,title\\n1,write docs\\n\",\n    )\n}\n\nfn main() {\n    let app: Router = Router::new().route(\"/export\", get(export));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        let request = Request::builder()\n            .uri(\"/export\")\n            .body(Body::empty())\n            .unwrap();\n        let response = app.oneshot(request).await.unwrap();\n        println!(\"status: {}\", response.status());\n        for (name, value) in response.headers() {\n            println!(\"{name}: {}\", value.to_str().unwrap());\n        }\n        let body = to_bytes(response.into_body(), 1024).await.unwrap();\n        print!(\"{}\", String::from_utf8_lossy(&body));\n    });\n}\n",
+    "exampleCaption": "A tuple response with a status, two headers and a CSV body; Axum adds content-length itself.",
+    "practiceCode": "//! Lab: build responses from status, headers and body, and from your own type.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::Path,\n    http::{header, Request, StatusCode},\n    response::{IntoResponse, Response},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n/// A task view that knows how to become an HTTP response.\nstruct TaskView {\n    id: u32,\n    title: String,\n}\n\n/// Minimal JSON string escaping; the on-device profile has no serde_json.\nfn json_string(value: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in value.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            c if (c as u32) < 0x20 => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\nimpl IntoResponse for TaskView {\n    fn into_response(self) -> Response {\n        // TODO: 200, content-type application/json, x-task-id: ID,\n        // body {\"id\":ID,\"title\":\"...\"} using json_string for the title.\n        todo!(\"turn the task view into a JSON response\")\n    }\n}\n\nasync fn show(Path(id): Path<u32>) -> TaskView {\n    let title = if id == 2 { \"say \\\"hi\\\"\" } else { \"write docs\" };\n    TaskView {\n        id,\n        title: title.to_owned(),\n    }\n}\n\nasync fn create() -> impl IntoResponse {\n    // TODO: 201 Created, a location: /tasks/3 header and the body created.\n    \"not implemented\"\n}\n\nasync fn purge() -> StatusCode {\n    todo!(\"204 No Content\")\n}\n\nfn app() -> Router {\n    Router::new()\n        .route(\"/tasks/{id}\", get(show).delete(purge))\n        .route(\"/tasks\", axum::routing::post(create))\n}\n\n/// Status, the named header (or empty) and body text.\nasync fn send(app: &Router, method: &str, uri: &str, name: &str) -> (StatusCode, String, String) {\n    let request = Request::builder()\n        .method(method)\n        .uri(uri)\n        .body(Body::empty())\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let header = response\n        .headers()\n        .get(name)\n        .map(|value| value.to_str().unwrap().to_owned())\n        .unwrap_or_default();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, header, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let app = app();\n        let checks = [\n            (\n                \"GET\",\n                \"/tasks/1\",\n                \"content-type\",\n                StatusCode::OK,\n                \"application/json\",\n                r#\"{\"id\":1,\"title\":\"write docs\"}\"#,\n            ),\n            (\n                \"GET\",\n                \"/tasks/1\",\n                \"x-task-id\",\n                StatusCode::OK,\n                \"1\",\n                r#\"{\"id\":1,\"title\":\"write docs\"}\"#,\n            ),\n            (\n                \"GET\",\n                \"/tasks/2\",\n                \"content-type\",\n                StatusCode::OK,\n                \"application/json\",\n                r#\"{\"id\":2,\"title\":\"say \\\"hi\\\"\"}\"#,\n            ),\n            (\n                \"POST\",\n                \"/tasks\",\n                \"location\",\n                StatusCode::CREATED,\n                \"/tasks/3\",\n                \"created\",\n            ),\n            (\n                \"DELETE\",\n                \"/tasks/3\",\n                \"content-type\",\n                StatusCode::NO_CONTENT,\n                \"\",\n                \"\",\n            ),\n        ];\n        for (method, uri, name, status, value, body) in checks {\n            let actual = send(&app, method, uri, name).await;\n            assert_eq!(\n                actual,\n                (status, value.to_owned(), body.to_owned()),\n                \"{method} {uri} {name}\"\n            );\n            println!(\"{method} {uri} -> {} {name}: {value:?}\", actual.0);\n        }\n    });\n    println!(\"axum-into-response: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn task_view_is_json_with_its_id_header() {\n        let (status, kind, body) = run(send(&app(), \"GET\", \"/tasks/9\", \"content-type\"));\n        assert_eq!(\n            (status, kind.as_str()),\n            (StatusCode::OK, \"application/json\")\n        );\n        assert_eq!(body, r#\"{\"id\":9,\"title\":\"write docs\"}\"#);\n    }\n\n    #[test]\n    fn a_plain_string_is_text_not_json() {\n        let response = \"hello\".into_response();\n        let kind = response.headers().get(header::CONTENT_TYPE).unwrap();\n        assert_eq!(kind, \"text/plain; charset=utf-8\");\n    }\n\n    #[test]\n    fn json_string_escapes_quotes_and_backslashes() {\n        assert_eq!(json_string(r#\"a\"b\\c\"#), r#\"\"a\\\"b\\\\c\"\"#);\n    }\n}\n",
+    "task": "Implement `IntoResponse for TaskView` (200, `content-type: application/json`, `x-task-id`, body built with `json_string`), make `create` answer 201 with `location: /tasks/3` and body `created`, and make `purge` answer 204. Run until `axum-into-response: all checks passed` appears; the title with quotes must stay valid JSON.",
+    "success": "Status, content type, `x-task-id`, `location` and bodies all match, the escaped title is valid JSON, and the three unit tests pass.",
+    "question": "A handler returns `(StatusCode::CREATED, [(header::LOCATION, \"/tasks/3\")], \"created\")`. What does the client receive?",
+    "answers": [
+      "201 Created, a location header of /tasks/3 and the body created",
+      "200 OK with a JSON array body",
+      "Nothing: a tuple is not a valid return type for a handler"
+    ],
+    "correctAnswer": 0,
+    "feedback": "Tuples implement `IntoResponse`: the status first, header pairs in the middle and the body last.",
+    "recall": [
+      {
+        "question": "Why does this fail to compile, and how do you fix it?",
+        "answer": "`impl IntoResponse` must be one concrete type, but the branches return `&str` and a tuple. Call `.into_response()` in both branches and return `Response`, or make both branches the same tuple shape.",
+        "code": "fn pick(ok: bool) -> impl IntoResponse {\n    if ok { \"yes\" } else { (StatusCode::NOT_FOUND, \"no\") }\n}"
+      },
+      {
+        "question": "What content type does a handler that returns `String` produce, and why does `TaskView` set its own?",
+        "answer": "`String` becomes `text/plain; charset=utf-8`. The lab's body is JSON, so `TaskView` adds `content-type: application/json` itself; on desktop the `Json` wrapper from the `json` feature would set it for you."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "A handler must build a full Response by hand to set a status or a header.",
+    "correction": "Status codes, header arrays and bodies compose as tuples, and your own types implement `IntoResponse` once.",
+    "traceSteps": [
+      {
+        "title": "Return",
+        "detail": "The handler returns a tuple, a `StatusCode` or a type such as `TaskView`."
+      },
+      {
+        "title": "Convert",
+        "detail": "`IntoResponse` applies the status, inserts each header and sets the body; `content-length` is added."
+      },
+      {
+        "title": "Verify",
+        "detail": "The check reads the status, one named header and the body text from the in-memory response."
+      }
+    ],
+    "transferChallenge": "Add a `TaskList` type whose `IntoResponse` writes a JSON array of `TaskView` objects and sets an `x-total-count` header, and test it with an empty list and with a title that contains a backslash.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Shared State with State and Arc",
+        "concept": "with_state, Clone, Arc and a short-lived Mutex"
+      },
+      {
+        "direction": "next",
+        "title": "Errors That Become Responses",
+        "concept": "One error enum, one IntoResponse impl, and the ? operator in handlers"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "axum::response",
+      "url": "https://docs.rs/axum/0.8.9/axum/response/index.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-into-response.png",
+    "alt": "Diagram for Status, Headers and Bodies with IntoResponse: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A tuple response with a status, two headers and a CSV body; Axum adds content-length itself."
+  },
+  "contentDigest": "bd9256b59044bcc3672e8e6616b86469a6b8134e9246e4148abde771e624d5e9"
+}

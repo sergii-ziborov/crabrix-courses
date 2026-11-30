@@ -1,0 +1,79 @@
+{
+  "concept": "Counting Full results, peak occupancy and printed wait events",
+  "depth": {
+    "connections": [
+      {
+        "concept": "mpsc::channel(capacity), try_send, capacity and Receiver::close",
+        "direction": "previous",
+        "title": "A Bounded Queue and What Closing Means"
+      },
+      {
+        "concept": "acquire_owned before spawn, permits as RAII guards, close as an admission stop",
+        "direction": "next",
+        "title": "Limit Work in Flight with a Semaphore"
+      }
+    ],
+    "correction": "Capacity absorbs bursts. When the consumer is the bottleneck, a larger queue only stores more waiting work; measure `Full` counts and peak occupancy before resizing.",
+    "misconception": "A large queue capacity makes a pipeline faster.",
+    "traceSteps": [
+      {
+        "detail": "Items 0 and 1 fit; `try_send` returns `Ok` and the producer never yields.",
+        "title": "Free slots"
+      },
+      {
+        "detail": "Item 2 gets `Full`; `stats.full` becomes 1 and the producer parks in `send().await`.",
+        "title": "First wait"
+      },
+      {
+        "detail": "The consumer takes item 0, works three turns, and the freed slot lets item 2 in.",
+        "title": "Hand-over"
+      },
+      {
+        "detail": "Each later item finds the queue full again, so `full` ends at 10 and `peak_queued` at 2.",
+        "title": "Steady state"
+      }
+    ],
+    "transferChallenge": "Make the consumer drain with `recv_many(&mut buffer, 8)` instead of `recv`, predict how the `Full` count changes, and run it. Then name one product where rejecting with `try_send` is better than waiting."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-measure-backpressure",
+  "illustration": {
+    "alt": "Diagram for Where the Producer Waits: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "`try_send` takes free slots without waiting; each `Full` is counted before the producer parks in `send().await`.",
+    "path": "media/tokio-measure-backpressure.png"
+  },
+  "minutes": 22,
+  "order": 1,
+  "parentID": "tokio-queues-limits",
+  "title": "Where the Producer Waits",
+  "writing": {
+    "answers": [
+      "The consumer only runs when the producer waits, so the producer finds the queue full every time it comes back",
+      "`try_send` always fails on a current-thread runtime",
+      "A capacity of 2 allows only two sends in total",
+      "The consumer drops every second message"
+    ],
+    "correctAnswer": 0,
+    "exampleCaption": "`try_send` takes free slots without waiting; each `Full` is counted before the producer parks in `send().await`.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::mpsc::{self, error::TrySendError};\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (tx, mut rx) = mpsc::channel(2);\n        let consumer = tokio::spawn(async move {\n            let mut n = 0;\n            while rx.recv().await.is_some() {\n                n += 1;\n            }\n            n\n        });\n        let mut waits = 0;\n        for item in 0..6 {\n            match tx.try_send(item) {\n                Ok(()) => {}\n                Err(TrySendError::Full(item)) => {\n                    waits += 1; // the queue is full: wait here\n                    tx.send(item).await.unwrap();\n                }\n                Err(TrySendError::Closed(_)) => unreachable!(),\n            }\n        }\n        drop(tx);\n        let received = consumer.await.unwrap();\n        println!(\"received {received}, producer waited {waits} times\");\n    });\n}\n",
+    "explanation": "Backpressure is something you can measure. When the producer is faster than the consumer and the queue is bounded, the producer must wait somewhere. The useful questions are where, how often, and how full the queue gets. A send has two outcomes: a free slot (no wait) or a full queue (wait). Trying `try_send` first and falling back to `send(item).await` only on `Full` counts exactly the waits without changing behaviour: same order, same bound, same backpressure.\n\nThe lab's result surprises most people: with a queue of 2 and a slow consumer, every item after the first two counts as `Full`. That follows from the current-thread scheduler. The consumer can only run when the producer awaits something that returns `Pending`. A producer that finds a free slot never yields, so the consumer gets no turn until the producer meets a full queue and parks in `send().await`. The wait point is the hand-over point. On a multi-thread desktop runtime the consumer can run in parallel on another worker, so the same counts vary from run to run, which is why tests assert invariants (the bound, no loss, the order) rather than an exact number of waits.\n\nWhat to read from the numbers: the `Full` count says how often the producer was slowed. The peak occupancy (`max_capacity() - capacity()` after each send) should reach the capacity under pressure and never exceed it. A queue that is always full means the consumer is the bottleneck, and a bigger capacity only adds memory and latency without adding throughput. A queue that is almost always empty means the producer is the bottleneck. Choose the capacity to absorb bursts, not to hide a slow consumer.\n\nWaiting is only one policy for a full queue. You can reject (`try_send`, then report \"busy\" to the caller), shed load (count and drop the newest item deliberately), or keep only the latest value (a `watch` channel instead of a queue). The choice is a product decision; the code should make it explicit instead of hiding it in an unbounded queue.\n\nA printed event trace shows the waiting without a profiler. The lab prints one line each time a send had to wait (\"item 5: queue full, producer waited\"), followed by the final statistics. Reading the trace tells you where the waiting happens before you change any code.\n\nImplement `send_measured`: `try_send` first; on `Full(item)` add 1 to `stats.full` and `send(item).await`; on `Closed(item)` return `Err(SendError(item))`. After a successful send, add 1 to `stats.sent` and update `stats.peak_queued`. The assertions require all 12 items in order, at least one wait, and a peak of exactly 2.\n\nTerminal practice: `cargo run` prints the wait trace; `cargo test roomy` runs the test with a capacity of 16, where the producer never waits. Then change the capacity in `main` from 2 to 1, run again, and compare the `Full` count; restore it before completing the lesson.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-measure-backpressure: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "On one thread the producer hands the thread over only by waiting. While it is parked in `send().await` the consumer frees one slot, the producer refills it, and the queue is full again.",
+    "practiceCode": "for item in 0..12 {\n    match tx.try_send(item) {\n        Ok(()) => {}\n        Err(TrySendError::Full(item)) => {\n            full += 1;\n            tx.send(item).await?;\n        }\n        Err(TrySendError::Closed(item)) => {\n            return Err(SendError(item));\n        }\n    }\n}",
+    "question": "In the lab (current-thread runtime, capacity 2, slow consumer), why does almost every send after the second count as `Full`?",
+    "recall": [
+      {
+        "answer": "`try_send` tells you exactly whether a slot was free. Falling back to `send().await` only on `Full` keeps the same order and bound, and the count needs no clock, which this profile does not have.",
+        "question": "Why count waits with `try_send` first instead of timing each `send().await`?"
+      },
+      {
+        "answer": "No. A queue that stays full means the consumer is the bottleneck. More capacity only holds more waiting messages, adding memory and latency; throughput changes only if the consumer gets faster or more concurrent.",
+        "question": "Your queue is full on almost every send. Will doubling its capacity make the pipeline faster?"
+      }
+    ],
+    "rule": "Measure backpressure with `try_send` first and `send().await` only on `Full`: same order and bound, but every wait is counted.",
+    "success": "Run lists the items that waited, prints `Stats { sent: 12, full: 10, peak_queued: 2 }` and the success line; all three tests pass.",
+    "summary": "Make backpressure visible: count how often the producer meets a full queue, record the peak occupancy, and print where the waiting happens.",
+    "task": "Implement `send_measured` as described in its comment. Run until it prints `tokio-measure-backpressure: ok`, read the wait trace above it, then run `cargo test`."
+  },
+  "contentDigest": "9b27b0e0f79487750144de142d759384f6f5801946dc06c753c07a4864ac9402"
+}

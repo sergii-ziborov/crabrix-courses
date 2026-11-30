@@ -1,0 +1,80 @@
+{
+  "id": "sqlite-app-database",
+  "parentID": "sqlite-foundations",
+  "order": 0,
+  "title": "Your App's Database in Crabrix",
+  "concept": "One SQLite file, reached from the terminal, your program and the database browser",
+  "minutes": 15,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "A Crabrix project can own SQLite database files such as `app.db`; the terminal, your Rust program and the database browser all read and write the same file.",
+    "rule": "A project database is one SQLite file with a bare name like `app.db`; build its schema from a `.sql` file in the project with `sqlite3 app.db .read`, so every copy of the app can be rebuilt the same way.",
+    "explanation": "SQLite is a library, not a server. A database is one file, and every query runs inside the program that opened it. That is why it is the usual store for phone and desktop apps: no service to install, nothing to keep running, and the whole database can be copied as one file. In Crabrix, each project can have database files. The name is a bare file name made of letters, digits, `_` and `-`, optionally ending in `.db` or `.sqlite`: `app.db` and `notes.sqlite` are valid, `data/app.db` is not.\n\nThere are three ways into the same file. The terminal runs `sqlite3 app.db 'SELECT …'` with a quoted SQL script and prints rows separated by tabs under a header line, with `NULL` for missing values; a write prints how many rows changed. `sqlite3 app.db .read migrations/001.sql` runs a SQL file from the project. Your program reaches the database when you start it with `cargo run --database app.db -- list` or `cargo serve --database app.db`: the host then links the `crabrix_sql_query` import, which takes a JSON request such as `{\"sql\": \"SELECT …\", \"params\": [ … ]}` and answers with `{\"columns\", \"rows\", \"changes\"}` or `{\"error\"}`. The database browser opens the database from the project's file list: the Data tab shows the tables and lets you edit a row, the Schema tab shows the `CREATE` statements, and the SQL tab runs a statement you type.\n\nThe terminal is not the full `sqlite3` shell. Apart from `.read`, dot commands such as `.tables`, `.schema` and `.mode` are outside this profile. Ask the catalog instead: `SELECT name FROM sqlite_schema WHERE type = 'table'` lists the tables and `SELECT sql FROM sqlite_schema WHERE name = 'notes'` shows one definition. The terminal also runs one command at a time; `&&`, `|` and `;` outside quotes are refused.\n\nThe same host rules apply to the terminal, your program and the graded labs. Foreign keys are switched on for every connection. PRAGMA statements, including table-valued ones such as `pragma_table_info`, are denied, as are `ATTACH`, `DETACH` and the functions `load_extension`, `readfile` and `writefile`. One call runs at most 64 statements, returns at most 1000 rows and 64 KiB of text, and is interrupted after about two seconds. A call that ends with a transaction still open is rolled back and reported as an error. Graded labs use a fresh in-memory database for every run, so they never read or change your `app.db`.\n\nKeep the schema in the project as SQL files and build databases from them rather than by clicking or typing statements once. A database you can recreate from files is a database you can test, reset and migrate; the rest of this course builds on that habit.\n\nTerminal practice: Create `migrations/001.sql` with one `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)`, run `sqlite3 app.db .read migrations/001.sql`, then `sqlite3 app.db \"SELECT name, sql FROM sqlite_schema\"`. Run the `.read` command a second time and read the error. Finally open `app.db` from the project's file list and find the table in the Schema tab.",
+    "exampleCode": "// The terminal and `cargo run --database` accept a bare file name only:\n// letters, digits, `_` and `-`, optionally ending in .db or .sqlite.\nfn valid_database_name(name: &str) -> bool {\n    let (stem, extension) = match name.split_once('.') {\n        Some((stem, extension)) => (stem, Some(extension)),\n        None => (name, None),\n    };\n    name.len() <= 80\n        && !stem.is_empty()\n        && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')\n        && matches!(extension, None | Some(\"db\") | Some(\"sqlite\"))\n}\n\nfn main() {\n    for name in [\"app.db\", \"notes.sqlite\", \"cache\", \"data/app.db\", \"app.db.bak\", \".db\"] {\n        let verdict = if valid_database_name(name) { \"ok\" } else { \"rejected\" };\n        println!(\"{name:<12} {verdict}\");\n    }\n    // Three ways into the same app.db file:\n    println!(\"sqlite3 app.db .read migrations/001.sql\");\n    println!(\"sqlite3 app.db \\\"SELECT name FROM sqlite_schema WHERE type = 'table'\\\"\");\n    println!(\"cargo run --database app.db -- list\");\n}\n",
+    "exampleCaption": "The name rule the terminal and `cargo run --database` apply, and the three commands that reach the same `app.db`.",
+    "practiceCode": "// Write the schema of a small app of your own, then save it as\n// migrations/001.sql and build app.db from it with `.read`.\nconst MIGRATION_001: &str = \"\\\nCREATE TABLE lists (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL\n);\n-- add a second table, for example items that belong to a list\";\n\nfn main() {\n    println!(\"{MIGRATION_001}\");\n    println!(\"sqlite3 app.db .read migrations/001.sql\");\n}\n",
+    "task": "Create `migrations/001.sql` for a two-table app of your own (for example `lists` and `items`), build `app.db` from it with `.read`, list its tables through `sqlite_schema`, and insert one row into each table from the terminal. Then check the same rows in the database browser's Data tab.",
+    "success": "`SELECT name FROM sqlite_schema WHERE type = 'table'` lists both tables, each has one row in the terminal and in the Data tab, and running the migration file again fails because the tables exist.",
+    "question": "Which command lists the tables of `app.db` in the Crabrix terminal?",
+    "answers": [
+      "`sqlite3 app.db .tables`",
+      "`sqlite3 app.db \"SELECT name FROM sqlite_schema WHERE type = 'table'\"`",
+      "`sqlite3 app.db \"PRAGMA table_list\"`",
+      "`cat app.db`"
+    ],
+    "correctAnswer": 1,
+    "feedback": "Only quoted SQL and `.read` run in the terminal, and PRAGMA is denied by the host. The catalog table `sqlite_schema` answers the question with plain SQL.",
+    "recall": [
+      {
+        "question": "Why does `sqlite3 app.db \"SELECT * FROM pragma_table_info('notes')\"` fail in the Crabrix terminal, and what do you run instead?",
+        "answer": "The host's authorizer denies every PRAGMA, including table-valued PRAGMA functions, and reports `not authorized`. Read the definition from the catalog: `SELECT sql FROM sqlite_schema WHERE name = 'notes'`."
+      },
+      {
+        "question": "A graded SQL lab passed, but `app.db` in your project is still empty. Why?",
+        "answer": "Each graded run uses a fresh in-memory database created for that run only. Project databases are separate files; build them with `sqlite3 app.db .read …` or from your program started with `cargo run --database app.db`."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“The Crabrix terminal is the full `sqlite3` shell, so `.tables` and `.schema` work.”",
+    "correction": "Only quoted SQL and `.read <file.sql>` run. The catalog table `sqlite_schema` answers the same questions with ordinary SQL, and it works from your program too.",
+    "traceSteps": [
+      {
+        "title": "Name the file",
+        "detail": "`app.db` is accepted; `data/app.db` and `app.db.bak` are rejected because a name may not contain directories or other extensions."
+      },
+      {
+        "title": "Build it from a file",
+        "detail": "`sqlite3 app.db .read migrations/001.sql` runs the checked-in script; running it again fails with `table notes already exists`."
+      },
+      {
+        "title": "Look from every side",
+        "detail": "Query `sqlite_schema` in the terminal, open the Schema tab in the browser and run your program with `--database app.db`: all three see the same tables."
+      }
+    ],
+    "transferChallenge": "Write a `reset.sql` that drops and recreates your two tables inside `BEGIN` and `COMMIT`, and explain why it must stay one command rather than two.",
+    "connections": [
+      {
+        "direction": "next",
+        "title": "Constraints Guard Every Write",
+        "concept": "NOT NULL, CHECK, UNIQUE, DEFAULT and STRICT"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "The sqlite_schema table",
+      "url": "https://www.sqlite.org/schematab.html"
+    },
+    {
+      "title": "Appropriate uses for SQLite",
+      "url": "https://www.sqlite.org/whentouse.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-app-database.png",
+    "alt": "Diagram for Your App's Database in Crabrix: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The name rule the terminal and `cargo run --database` apply, and the three commands that reach the same `app.db`."
+  },
+  "contentDigest": "6fb8a20f6f64a76e6c3c9eebf6c7008c9cc2f12a6edb037a3a6ea208772d14de"
+}

@@ -1,3 +1,21 @@
+## 2026-11-30 — Tokio in Practice, SQLite for Your App, and Axum
+
+Three new courses, 34 lessons (contentVersion 1.0.0, minimum app 1.1.8,
+`workflow-terminal-v1`; no new capability or execution profile):
+- `tokio`: 12 lessons. Eleven `compilerRun` Cargo labs on tokio 1.54.1 `rt` + `sync`
+  (current-thread), ending with "Producer faster than consumer".
+- `sqlite`: 11 lessons. Graded labs (`sqlite-v1`) cover typed rows, upsert,
+  migrating v1 to v2 while keeping rows, and a composite index checked with
+  `EXPLAIN QUERY PLAN`.
+- `axum`: 11 lessons. In-memory Axum 0.8.9 routers with `State`, `Path`, errors,
+  middleware and the 200/404/409 tasks lab, plus a std-v1 path-matching lab.
+
+Every Cargo lab was run with `cargo run`, `cargo test` and as a wasm32-wasip1 build:
+the reference passes, and the starter and wrong variants fail. The SQL labs were run
+against a desktop stand-in for the device SQL host, with the same authorizer and
+limits. The non-bridge lesson count in the tests is now 833.
+[editorial/tokio_sqlite_axum_20261130](editorial/tokio_sqlite_axum_20261130/).
+
 ## 2026-11-23 — "Rust at a glance" and "What Rust Is"
 
 Both bridge courses (1.0.1) now open with a theory unit on how Rust differs in

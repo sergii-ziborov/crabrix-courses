@@ -1,0 +1,84 @@
+{
+  "id": "axum-path-extractor",
+  "parentID": "axum-extractors",
+  "order": 0,
+  "title": "Typed Path, Body and Query Extractors",
+  "concept": "Extractors parse the request before the handler body runs",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Extract typed path captures, a `String` body and the raw query, and see a failed extraction answer 400 before your code runs.",
+    "rule": "Handler arguments are extractors: request-part extractors such as Path come first, the single body extractor comes last, and a failed extraction answers for you.",
+    "explanation": "Every handler argument is an extractor. Arguments that read only the request head implement `FromRequestParts`: `Path`, `RawQuery`, `Method`, `Uri`, `HeaderMap` and `State`. An argument that consumes the body implements `FromRequest`: `String`, `Bytes` or the whole `Request`. A request has one body, so at most one body extractor is allowed, and it must be the last argument. Put `String` before `Path` and the function no longer implements `Handler`; the compiler error mentions `Handler<_, _>` not being satisfied, which is confusing until you know this rule.\n\n`Path<T>` deserializes the captures into `T` through serde. Single values and tuples need no derive: `Path<u32>` parses one capture, and `Path<(String, u32)>` takes the captures in the order they appear in the route. If parsing fails, Axum answers 400 Bad Request with a message such as Cannot parse seven to a u32, and your handler never runs. That is a feature: the handler body can assume a valid number. Unit 3 shows how to replace that default message with your own error type.\n\nA `String` body extractor reads the whole body as UTF-8 and rejects invalid UTF-8 with 400. Axum applies a default body limit of 2 MB to these extractors; a larger body is answered with 413 Payload Too Large.\n\nOn desktop you would often write `Query<Params>` and `Json<T>` with a struct that derives `Deserialize`. Both need Axum features (`query` and `json`) that this profile leaves off, and serde derive macros are not qualified on the phone. The lab therefore uses `RawQuery`, which yields the unparsed query as `Option<String>`, and a plain `String` body. These choices are a profile limit, not a recommendation against `Json` on a server.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test path` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    extract::Path,\n    http::Request,\n    routing::post,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n// Path captures are parsed in route order; the body extractor goes last.\nasync fn annotate(Path((isbn, page)): Path<(String, u16)>, note: String) -> String {\n    format!(\"{isbn} p.{page}: {note}\")\n}\n\nfn main() {\n    let app: Router = Router::new().route(\"/books/{isbn}/pages/{page}\", post(annotate));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for uri in [\"/books/978-1/pages/12\", \"/books/978-1/pages/twelve\"] {\n            let request = Request::builder()\n                .method(\"POST\")\n                .uri(uri)\n                .body(Body::from(\"great example\"))\n                .unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let status = response.status();\n            let body = to_bytes(response.into_body(), 1024).await.unwrap();\n            println!(\"{uri} -> {status} {}\", String::from_utf8_lossy(&body));\n        }\n    });\n}\n",
+    "exampleCaption": "A tuple Path and a String body: page 12 parses, while the word twelve is rejected with 400 before the handler runs.",
+    "practiceCode": "//! Lab: typed `Path` captures, a `String` body and a raw query string.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::{Path, RawQuery},\n    http::{Request, StatusCode},\n    routing::{get, post},\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nasync fn show_task() -> String {\n    // TODO: extract the {id} capture as Path<u32>.\n    todo!(\"return task ID\")\n}\n\nasync fn user_task() -> String {\n    // TODO: extract both captures as Path<(String, u32)>.\n    todo!(\"return USER owns task ID\")\n}\n\nasync fn add_note() -> (StatusCode, String) {\n    // TODO: extract Path<u32> and the request body as String (body last).\n    todo!(\"return 201 and: note for task ID: BODY\")\n}\n\nasync fn search() -> String {\n    // TODO: extract RawQuery and echo it, or say: no query\n    todo!(\"echo the raw query string\")\n}\n\nfn app() -> Router {\n    Router::new()\n        .route(\"/tasks/{id}\", get(show_task))\n        .route(\"/users/{user}/tasks/{id}\", get(user_task))\n        .route(\"/tasks/{id}/notes\", post(add_note))\n        .route(\"/search\", get(search))\n}\n\nasync fn send(app: &Router, method: &str, uri: &str, body: &str) -> (StatusCode, String) {\n    let request = Request::builder()\n        .method(method)\n        .uri(uri)\n        .body(Body::from(body.to_owned()))\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let app = app();\n        let checks = [\n            (\"GET\", \"/tasks/7\", \"\", StatusCode::OK, \"task 7\"),\n            (\n                \"GET\",\n                \"/users/ann/tasks/3\",\n                \"\",\n                StatusCode::OK,\n                \"ann owns task 3\",\n            ),\n            (\n                \"GET\",\n                \"/users/ann%20lee/tasks/3\",\n                \"\",\n                StatusCode::OK,\n                \"ann lee owns task 3\",\n            ),\n            (\n                \"POST\",\n                \"/tasks/5/notes\",\n                \"buy milk\",\n                StatusCode::CREATED,\n                \"note for task 5: buy milk\",\n            ),\n            (\n                \"GET\",\n                \"/search?q=rust&page=2\",\n                \"\",\n                StatusCode::OK,\n                \"q=rust&page=2\",\n            ),\n            (\"GET\", \"/search\", \"\", StatusCode::OK, \"no query\"),\n        ];\n        for (method, uri, body, status, text) in checks {\n            let actual = send(&app, method, uri, body).await;\n            assert_eq!(actual, (status, text.to_owned()), \"{method} {uri}\");\n            println!(\"{method} {uri} -> {} {}\", actual.0, actual.1);\n        }\n        // A capture that does not parse as u32 is rejected before the handler runs.\n        for uri in [\"/tasks/seven\", \"/tasks/-1\", \"/users/ann/tasks/x\"] {\n            let (status, text) = send(&app, \"GET\", uri, \"\").await;\n            assert_eq!(status, StatusCode::BAD_REQUEST, \"GET {uri}\");\n            println!(\"GET {uri} -> {status} {text}\");\n        }\n    });\n    println!(\"axum-path-extractor: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn tuple_path_reads_both_captures_in_order() {\n        let actual = run(send(&app(), \"GET\", \"/users/bo/tasks/12\", \"\"));\n        assert_eq!(actual, (StatusCode::OK, \"bo owns task 12\".to_owned()));\n    }\n\n    #[test]\n    fn non_numeric_id_is_a_400_rejection() {\n        let (status, _) = run(send(&app(), \"GET\", \"/tasks/abc\", \"\"));\n        assert_eq!(status, StatusCode::BAD_REQUEST);\n    }\n\n    #[test]\n    fn body_extractor_receives_the_request_text() {\n        let actual = run(send(&app(), \"POST\", \"/tasks/1/notes\", \"hi\"));\n        assert_eq!(\n            actual,\n            (StatusCode::CREATED, \"note for task 1: hi\".to_owned())\n        );\n    }\n}\n",
+    "task": "Give each handler its extractors: `Path<u32>` for /tasks/{id}, `Path<(String, u32)>` for /users/{user}/tasks/{id}, `Path<u32>` plus a `String` body (last) for POST /tasks/{id}/notes answering 201, and `RawQuery` for /search, answering `no query` when it is absent. Run until `axum-path-extractor: all checks passed` appears; the run also shows the 400 messages for non-numeric ids.",
+    "success": "All six contract checks and the three 400 rejections pass, including the percent-decoded user name, and the three unit tests pass.",
+    "question": "Why must `body: String` be the last handler argument?",
+    "answers": [
+      "It consumes the request body, which only one extractor can do, and Axum requires that extractor last",
+      "Rust evaluates function arguments from right to left",
+      "A `String` is larger in memory than a `Path`"
+    ],
+    "correctAnswer": 0,
+    "feedback": "Request-part extractors can run in any number; the body can be taken once, so the body extractor must come last.",
+    "recall": [
+      {
+        "question": "GET /tasks/seven reaches a route whose handler takes `Path<u32>`. What status comes back, and does your handler run?",
+        "answer": "400 Bad Request, with a message saying the value cannot be parsed to a u32. The handler never runs: the `Path` extractor rejected the request first."
+      },
+      {
+        "question": "Which extractors from this lesson need extra Axum features, and what does the on-device profile use instead?",
+        "answer": "`Query<T>` needs the `query` feature and `Json<T>` needs `json`; neither is enabled with `default-features = false`. The phone profile reads `RawQuery` (an `Option<String>`) and a plain `String` body instead."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "A handler should receive raw strings and validate every capture itself.",
+    "correction": "Typed extractors such as `Path<u32>` validate before the handler runs and answer 400 on failure, so the handler body works with checked values.",
+    "traceSteps": [
+      {
+        "title": "Parts",
+        "detail": "Request-part extractors such as `Path` and `RawQuery` read the head; they may appear in any number."
+      },
+      {
+        "title": "Body",
+        "detail": "The last argument may consume the body, here as `String`, within the default 2 MB limit."
+      },
+      {
+        "title": "Reject or run",
+        "detail": "If any extractor fails, its rejection becomes the response; otherwise the handler runs with typed values."
+      }
+    ],
+    "transferChallenge": "Change /tasks/{id} to take `Path<u8>` and predict the status for /tasks/255 and /tasks/256 before running. Then write which status a client should expect for a body of invalid UTF-8.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "How Captures and Wildcards Match a Path",
+        "concept": "Static segments beat captures, captures beat wildcards, then the method decides"
+      },
+      {
+        "direction": "next",
+        "title": "Shared State with State and Arc",
+        "concept": "with_state, Clone, Arc and a short-lived Mutex"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "axum::extract",
+      "url": "https://docs.rs/axum/0.8.9/axum/extract/index.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-path-extractor.png",
+    "alt": "Diagram for Typed Path, Body and Query Extractors: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A tuple Path and a String body: page 12 parses, while the word twelve is rejected with 400 before the handler runs."
+  },
+  "contentDigest": "6f57bf9164dd36d142d277bfcd8a536af02e39882ad38e93b84de2f6b48dbde3"
+}

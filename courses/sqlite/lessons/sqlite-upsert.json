@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-upsert",
+  "parentID": "sqlite-rows-relations",
+  "order": 2,
+  "title": "Insert or Update with ON CONFLICT",
+  "concept": "Upsert in one statement, `excluded`, a WHERE guard, and why REPLACE is different",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "`INSERT … ON CONFLICT (key) DO UPDATE` inserts a new row or updates the existing one in place, atomically, in a single statement.",
+    "rule": "Use `ON CONFLICT (column) DO UPDATE SET col = excluded.col`, add a `WHERE` guard when an older write must not overwrite a newer one, and do not use `INSERT OR REPLACE` for rows that anything depends on.",
+    "explanation": "Settings, counters, caches and synced records share one rule: insert the row if the key is new, otherwise update it. Doing that as a `SELECT` followed by an `INSERT` or `UPDATE` takes two round trips and races with any writer in between. SQLite's upsert does it in one statement: `INSERT INTO page_views (path, hits, last_seen) VALUES (?1, 1, ?2) ON CONFLICT (path) DO UPDATE SET hits = hits + 1, last_seen = excluded.last_seen`.\n\nThe conflict target `(path)` must be a PRIMARY KEY or a UNIQUE column set. Inside `DO UPDATE`, a bare column such as `hits` means the row already stored, and `excluded.last_seen` means the value the INSERT tried to write. The update happens in place: the row keeps its rowid and every column the update does not set, such as a `created_at` recorded on insert.\n\nA `WHERE` clause after `DO UPDATE SET …` makes the update conditional. When a phone and a synced tablet both change a setting, the newer change should win whatever order the writes arrive in: `… DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE excluded.updated_at > settings.updated_at`. When the condition is false the statement still succeeds and changes nothing. ISO-8601 UTC text such as `2026-03-01T11:00:00Z` sorts correctly as text, which makes it a good storage format for timestamps you compare.\n\n`INSERT OR REPLACE` looks similar and is not. On a conflict it deletes the existing row and inserts a new one: the rowid changes, columns you did not supply fall back to their defaults, a `created_at` or `revision` is lost, and with foreign keys on, `ON DELETE CASCADE` children of the old row are deleted with it. `ON CONFLICT DO NOTHING` is right when the first write must win, for example when recording that an event was already seen.\n\n`RETURNING` reports the outcome of the same statement, so no second query is needed: appending `RETURNING hits` to the counter upsert returns the new count, and with a `WHERE` guard that rejected the update it returns no row at all.\n\nTerminal practice: Create `page_views (path TEXT PRIMARY KEY, hits INTEGER NOT NULL, last_seen TEXT NOT NULL)` and run the counter upsert three times with literal values in place of `?1` and `?2`, then `SELECT * FROM page_views`. Repeat with `INSERT OR REPLACE` into a table that has a `created_at` column with a default and compare which values survive.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "use std::collections::HashMap;\n\nconst COUNT_VIEW: &str = \"\\\nINSERT INTO page_views (path, hits, last_seen) VALUES (?1, 1, ?2)\nON CONFLICT (path) DO UPDATE SET\n    hits = hits + 1,\n    last_seen = excluded.last_seen\";\n\nfn main() {\n    println!(\"{COUNT_VIEW}\");\n    // The same rule in Rust: insert 1 for a new key, otherwise add 1 in place.\n    let mut hits: HashMap<&str, (u32, &str)> = HashMap::new();\n    for (path, at) in [(\"/\", \"10:00\"), (\"/about\", \"10:01\"), (\"/\", \"10:02\")] {\n        let entry = hits.entry(path).or_insert((0, at));\n        entry.0 += 1;\n        entry.1 = at;\n    }\n    let mut rows: Vec<_> = hits.into_iter().collect();\n    rows.sort();\n    println!(\"{rows:?}\");\n}\n",
+    "exampleCaption": "The upsert adds a row for a new path and increments `hits` in place for a known one, the same rule a `HashMap` entry expresses in Rust.",
+    "practiceCode": "/// One statement that saves a setting. Parameters: ?1 key, ?2 value, ?3 timestamp\n/// (ISO-8601 UTC text). Insert new keys; update existing keys in place, but only\n/// when ?3 is newer than the stored updated_at.\npub fn save_setting_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, return one SQL statement for `settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1)`. Parameters: `?1` key, `?2` value, `?3` an ISO-8601 UTC timestamp. A new key is inserted with `created_at` and `updated_at` both `?3` and revision 1. An existing key is updated in place, keeping its rowid and `created_at`: new value, `updated_at = ?3` and revision + 1, but only when `?3` is strictly newer than the stored `updated_at`; otherwise nothing changes and the statement still succeeds. Use the numbered parameters; the host binds them for a single statement only.",
+    "success": "The private caller saves `theme` with newer, older and equal timestamps, a value with an apostrophe and emoji and an injection-shaped key, and compares every column with an independent oracle, including the rowid of the updated row.",
+    "question": "Which single statement inserts a new key and, for an existing key, updates the value while keeping its `created_at`?",
+    "answers": [
+      "`INSERT OR REPLACE INTO settings (key, value, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)`",
+      "`INSERT INTO settings (key, value, created_at, updated_at) VALUES (?1, ?2, ?3, ?3) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`",
+      "`INSERT INTO settings (key, value, created_at, updated_at) VALUES (?1, ?2, ?3, ?3) ON CONFLICT (key) DO NOTHING`",
+      "`UPDATE settings SET value = ?2, updated_at = ?3 WHERE key = ?1`"
+    ],
+    "correctAnswer": 1,
+    "feedback": "The upsert updates the existing row in place, so every column it does not set, including `created_at` and the rowid, stays. REPLACE deletes the row first, DO NOTHING never updates and a plain UPDATE never inserts.",
+    "recall": [
+      {
+        "question": "In `ON CONFLICT (key) DO UPDATE SET value = excluded.value`, what is `excluded`?",
+        "answer": "The row the INSERT tried to write. `excluded.value` is the new value (`?2`), while a bare `value` or `settings.value` is the value already stored."
+      },
+      {
+        "question": "What changes when this runs for an existing key, compared with a DO UPDATE upsert?",
+        "code": "INSERT OR REPLACE INTO settings (key, value, created_at, updated_at)\nVALUES (?1, ?2, ?3, ?3)",
+        "answer": "REPLACE deletes the old row and inserts a new one: the rowid changes, `created_at` becomes `?3`, `revision` resets to its default 1, and with foreign keys on, ON DELETE CASCADE children of the old row are deleted."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“`INSERT OR REPLACE` is SQLite's upsert.”",
+    "correction": "REPLACE resolves the conflict by deleting the old row. A real upsert is `ON CONFLICT … DO UPDATE`, which changes the existing row in place and keeps everything it does not set.",
+    "traceSteps": [
+      {
+        "title": "Insert",
+        "detail": "The first save of `theme` finds no conflict and inserts revision 1 with `created_at` and `updated_at` both `?3`."
+      },
+      {
+        "title": "Update in place",
+        "detail": "A newer save conflicts on `key`; `DO UPDATE` writes the new value, `updated_at` and revision 2 into the same rowid."
+      },
+      {
+        "title": "Ignore stale writes",
+        "detail": "A save with an older or equal `?3` fails the `WHERE` guard, so the statement succeeds and changes nothing."
+      }
+    ],
+    "transferChallenge": "Append `RETURNING revision` to your statement and make the Rust caller report `inserted`, `updated` or `ignored as stale` from the rows it gets back.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Foreign Keys and ON DELETE",
+        "concept": "REFERENCES, CASCADE, SET NULL and RESTRICT"
+      },
+      {
+        "direction": "previous",
+        "title": "Retry Without Duplicating Tasks",
+        "concept": "Bind an idempotency key to one request payload"
+      },
+      {
+        "direction": "next",
+        "title": "Version Your Schema",
+        "concept": "schema_migrations and append-only migrations"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "UPSERT",
+      "url": "https://www.sqlite.org/lang_upsert.html"
+    },
+    {
+      "title": "RETURNING",
+      "url": "https://www.sqlite.org/lang_returning.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-upsert.png",
+    "alt": "Diagram for Insert or Update with ON CONFLICT: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The upsert adds a row for a new path and increments `hits` in place for a known one, the same rule a `HashMap` entry expresses in Rust."
+  },
+  "contentDigest": "30f12495d24da9837d04b25298f96b8d8038a396afa52937d296502cae045904"
+}

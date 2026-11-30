@@ -1,0 +1,80 @@
+{
+  "concept": "Cancel-safe primitives, unsafe compositions, and state kept outside the future",
+  "depth": {
+    "connections": [
+      {
+        "concept": "watch::channel, changed and borrow_and_update, a select written with poll_fn, close then drain",
+        "direction": "previous",
+        "title": "Stop Signals with watch"
+      },
+      {
+        "concept": "Cooperative scheduling, heartbeat traces, chunked work with yield_now, desktop spawn_blocking",
+        "direction": "next",
+        "title": "Blocking Code Stalls a Current-Thread Runtime"
+      }
+    ],
+    "correction": "Cancel safety is about state between awaits. Anything the function has taken in and keeps in its locals is lost when the future is dropped.",
+    "misconception": "If every `.await` inside my function is cancel-safe, my function is cancel-safe too.",
+    "traceSteps": [
+      {
+        "detail": "`fill_batch` receives 1, 2 and 3 and returns; the worker appends them to `processed`.",
+        "title": "First batch"
+      },
+      {
+        "detail": "The next `fill_batch` receives 4 and 5, then waits in `recv` for a sixth message.",
+        "title": "Partial batch"
+      },
+      {
+        "detail": "The stop branch wins the race and the `fill_batch` future is dropped where it waits.",
+        "title": "Stop"
+      },
+      {
+        "detail": "With a local vector, 4 and 5 vanish. With the caller-owned `batch`, the stop branch appends them.",
+        "title": "Account"
+      }
+    ],
+    "transferChallenge": "Rewrite the worker so it races only the wait for the first message of a batch and then fills the rest without racing. Explain what it costs when a stop arrives while a batch is half full."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-cancel-safety",
+  "illustration": {
+    "alt": "Diagram for What a Dropped Future Loses: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "One poll moves message 1 into the future's local vector; dropping the future loses it, so the queue's next message is 2.",
+    "path": "media/tokio-cancel-safety.png"
+  },
+  "minutes": 24,
+  "order": 1,
+  "parentID": "tokio-stopping",
+  "title": "What a Dropped Future Loses",
+  "writing": {
+    "answers": [
+      "`rx.recv().await` on an `mpsc::Receiver`",
+      "`stop.changed().await` on a `watch::Receiver`",
+      "`tx.send(message).await` on a full channel: the message moved into the future is dropped with it",
+      "`tx.reserve().await`, followed later by `permit.send(message)`"
+    ],
+    "correctAnswer": 2,
+    "exampleCaption": "One poll moves message 1 into the future's local vector; dropping the future loses it, so the queue's next message is 2.",
+    "exampleCode": "use std::future::{Future, poll_fn};\nuse std::pin::pin;\nuse std::task::Poll;\nuse tokio::runtime::Builder;\nuse tokio::sync::mpsc;\n\nasync fn read_two(rx: &mut mpsc::Receiver<u32>) -> Vec<u32> {\n    let mut got = Vec::new(); // lives inside the future\n    while got.len() < 2 {\n        got.push(rx.recv().await.unwrap());\n    }\n    got\n}\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (tx, mut rx) = mpsc::channel(4);\n        tx.send(1).await.unwrap();\n        {\n            let mut fut = pin!(read_two(&mut rx));\n            // One poll takes 1, then waits for a second message.\n            poll_fn(|cx| {\n                assert!(fut.as_mut().poll(cx).is_pending());\n                Poll::Ready(())\n            })\n            .await;\n        } // dropped here: message 1 is gone with it\n        tx.send(2).await.unwrap();\n        println!(\"next message: {:?}\", rx.recv().await);\n    });\n}\n",
+    "explanation": "A future can be dropped at any `.await` where it is suspended. The code after that point never runs and its local variables are dropped. Futures are dropped by the losing branches of `select!`, by timeouts (`tokio::time::timeout` on a desktop), by `JoinHandle::abort` and dropped `JoinSet`s for whole tasks, by runtime shutdown, and by hand-written races such as the lab's `race` function.\n\nA future is cancel-safe when dropping it at its await point loses nothing. Tokio documents this per method. `Receiver::recv` and `recv_many` are cancel-safe: a message is either returned or stays in the queue. `watch::Receiver::changed` is cancel-safe. `Sender::send` is not quite: if it is dropped before completing, the message was not sent, but the value you moved into the future is dropped with it. The cancel-safe pattern is `let permit = tx.reserve().await?; permit.send(value);` because the value is only moved once the slot is guaranteed; a dropped `reserve` loses only its place in line. `Semaphore::acquire` likewise loses its place in the fair queue.\n\nYour own async functions are not cancel-safe just because every call inside them is. A function that receives three messages into a local `Vec` holds state across its awaits. Each `recv` is safe, but if the future is dropped while waiting for the third message, the first two have left the queue and live only inside the dropped future. They are gone, and nobody gets an error.\n\nThree fixes cover most cases. Keep progress outside the future: pass a caller-owned `&mut Vec`, and push each message into it immediately, so a dropped future leaves the buffer intact (the lab's fix). Race only the cancel-safe part: wait for the first message in the race, then finish the batch without racing. Or restructure so the branch that can lose is a primitive documented as cancel-safe.\n\nIn the lab the worker reads batches of three with `fill_batch`, raced against the stop signal. The starter collects into a local vector and copies it into `batch` only at the end. Five messages are sent: the first batch `[1, 2, 3]` completes, the second holds 4 and 5 and waits for a sixth. The stop signal drops it, and the run reports `lost [4, 5]`. Fix `fill_batch` so every received message lands in the caller's `batch` at once; the stop branch already keeps the partial batch and drains the rest.\n\nTerminal practice: `cargo run` first and read the loss report; `cargo test dropped_fill` runs the unit test that polls `fill_batch` once and then drops it, which isolates the bug from the scheduler. `cargo test` must pass all three tests after the fix.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-cancel-safety: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "`recv`, `changed` and `reserve` are cancel-safe. A dropped `send` did not deliver its message, but the message was moved into the future and is dropped with it.",
+    "practiceCode": "async fn fill_batch(\n    rx: &mut Receiver<u32>,\n    batch: &mut Vec<u32>,\n    n: usize,\n) -> bool {\n    let mut local = Vec::new();\n    while batch.len() + local.len() < n {\n        match rx.recv().await {\n            Some(m) => local.push(m),\n            None => break,\n        }\n    }\n    batch.extend(local);\n    true\n}",
+    "question": "Which of these, dropped while it waits, can lose a value the caller already handed over?",
+    "recall": [
+      {
+        "answer": "The messages it already received have left the queue and live only in the function's local state. If the future is dropped while waiting for the third, that state is dropped too, so two accepted messages disappear without an error.",
+        "question": "Each `recv` is cancel-safe. Why is an async function that receives three messages into a local `Vec` not?"
+      },
+      {
+        "answer": "Reserve the slot first and send synchronously: dropping `reserve()` loses only its place in line, and `permit.send(value)` cannot wait or fail.",
+        "code": "let permit = tx.reserve().await?;\npermit.send(value);",
+        "question": "How do you send without losing the message if the sending future may be cancelled?"
+      }
+    ],
+    "rule": "Anything a future has already taken from the outside world must live outside that future before its next `.await`.",
+    "success": "Run prints `processed [1, 2, 3, 4, 5]` and `tokio-cancel-safety: ok`; the dropped-fill test keeps the message it received.",
+    "summary": "A future can be dropped at any `.await`. `recv` is cancel-safe, but a batch that holds received messages in a local is not.",
+    "task": "Run the starter and read which messages it loses. Then change `fill_batch` so each received message is pushed into the caller-owned `batch` immediately. Run until it prints `tokio-cancel-safety: ok`, then run `cargo test`."
+  },
+  "contentDigest": "9366f0eb3ef1cba5c9a422d6e5449bd696cce068e420ac5aeed117494494597c"
+}

@@ -1,0 +1,84 @@
+{
+  "id": "axum-middleware",
+  "parentID": "axum-service",
+  "order": 2,
+  "title": "Middleware with from_fn, layer and route_layer",
+  "concept": "Wrap handlers to add headers or reject requests early",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Write middleware as async functions, stamp every response with `layer`, and guard only the matched admin routes with `route_layer`.",
+    "rule": "Middleware runs around the inner service: it may answer early or change the response; layer wraps everything including the fallback, route_layer only matched routes.",
+    "explanation": "`axum::middleware::from_fn` turns an `async fn(Request, Next) -> Response` into a tower layer. Inside, `next.run(request).await` calls the rest of the stack, so code before that line sees the request and code after it sees the response. Returning a response without calling `next` answers early: the lab's `require_token` returns 401 when the `authorization` header is not the expected bearer token.\n\n`Router::layer` wraps every route added before it and the fallback too, which is why even the 404 carries the `x-served-by` header in this lab. Layers nest: in `.layer(a).layer(b)` the last one, `b`, is outermost, so requests pass b, then a, then the handler, and responses come back through a, then b. `Router::route_layer` applies only when a route matched. The lab puts the token check on the admin sub-router with `route_layer` and merges it into the main router, so /admin/stats needs the token while /admin/other still answers 404 and does not reveal that an auth check exists. Using `.layer` for the guard instead would turn the public page and every unknown path into 401, which is this lab's wrong variant.\n\nTower's `util` feature, enabled here for `oneshot`, is all the middleware support this profile carries. The common ready-made layers for CORS, tracing, compression and timeouts live in tower-http, and timeouts also need Tokio's time feature; both belong to the desktop profile. `from_fn_with_state` gives middleware access to router state. The token in this lab is a teaching constant; a real service stores secrets outside the source and compares them in constant time.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test layer` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::Body,\n    extract::Request,\n    http::StatusCode,\n    middleware::{self, Next},\n    response::{IntoResponse, Response},\n    routing::post,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n/// Rejects requests that announce a body larger than 16 bytes.\nasync fn small_bodies_only(request: Request, next: Next) -> Response {\n    let declared = request\n        .headers()\n        .get(\"content-length\")\n        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());\n    if declared.unwrap_or(0) > 16 {\n        return (StatusCode::PAYLOAD_TOO_LARGE, \"body too large\").into_response();\n    }\n    next.run(request).await\n}\n\nfn main() {\n    let app: Router = Router::new()\n        .route(\"/echo\", post(|body: String| async move { body }))\n        .layer(middleware::from_fn(small_bodies_only));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for text in [\"short\", \"this body is far too long\"] {\n            let request = Request::builder()\n                .method(\"POST\")\n                .uri(\"/echo\")\n                .header(\"content-length\", text.len())\n                .body(Body::from(text))\n                .unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            println!(\"{} bytes -> {}\", text.len(), response.status());\n        }\n    });\n}\n",
+    "exampleCaption": "A from_fn layer reads content-length and answers 413 before the handler sees a body over 16 bytes.",
+    "practiceCode": "//! Lab: middleware with `from_fn`, applied with `layer` and `route_layer`.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::Request,\n    http::{header, HeaderValue, StatusCode},\n    middleware::{self, Next},\n    response::{IntoResponse, Response},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n/// Runs for every response, including 401 and the fallback 404.\nasync fn stamp(request: Request, next: Next) -> Response {\n    todo!(\"run the rest of the stack, then add x-served-by: crabrix-lab\")\n}\n\n/// Lets a request through only with `authorization: Bearer lab-token`.\nasync fn require_token(request: Request, next: Next) -> Response {\n    // TODO: compare the authorization header with \"Bearer lab-token\";\n    // otherwise answer 401 \"missing or wrong token\" without calling next.\n    todo!(\"check the token\")\n}\n\nasync fn public() -> &'static str {\n    \"public page\"\n}\n\nasync fn stats() -> &'static str {\n    \"3 tasks\"\n}\n\nasync fn not_found() -> (StatusCode, &'static str) {\n    (StatusCode::NOT_FOUND, \"no such page\")\n}\n\nfn app() -> Router {\n    let admin = Router::new()\n        .route(\"/admin/stats\", get(stats))\n        .route_layer(middleware::from_fn(require_token));\n    Router::new()\n        .route(\"/public\", get(public))\n        .merge(admin)\n        .fallback(not_found)\n        .layer(middleware::from_fn(stamp))\n}\n\n/// Status, the x-served-by header and body text.\nasync fn send(app: &Router, uri: &str, token: Option<&str>) -> (StatusCode, String, String) {\n    let mut request = Request::builder().uri(uri);\n    if let Some(token) = token {\n        request = request.header(header::AUTHORIZATION, token);\n    }\n    let response = app\n        .clone()\n        .oneshot(request.body(Body::empty()).unwrap())\n        .await\n        .unwrap();\n    let status = response.status();\n    let served_by = response\n        .headers()\n        .get(\"x-served-by\")\n        .map(|value| value.to_str().unwrap().to_owned())\n        .unwrap_or_default();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (\n        status,\n        served_by,\n        String::from_utf8(bytes.to_vec()).unwrap(),\n    )\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let app = app();\n        let good = Some(\"Bearer lab-token\");\n        let checks = [\n            (\"/public\", None, StatusCode::OK, \"public page\"),\n            (\n                \"/admin/stats\",\n                None,\n                StatusCode::UNAUTHORIZED,\n                \"missing or wrong token\",\n            ),\n            (\n                \"/admin/stats\",\n                Some(\"Bearer guess\"),\n                StatusCode::UNAUTHORIZED,\n                \"missing or wrong token\",\n            ),\n            (\"/admin/stats\", good, StatusCode::OK, \"3 tasks\"),\n            (\"/admin/other\", None, StatusCode::NOT_FOUND, \"no such page\"),\n            (\"/missing\", None, StatusCode::NOT_FOUND, \"no such page\"),\n        ];\n        for (uri, token, status, body) in checks {\n            let actual = send(&app, uri, token).await;\n            let expected = (status, \"crabrix-lab\".to_owned(), body.to_owned());\n            assert_eq!(actual, expected, \"GET {uri} token={token:?}\");\n            println!(\"GET {uri} token={token:?} -> {} {}\", actual.0, actual.2);\n        }\n    });\n    println!(\"axum-middleware: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn route_layer_guards_only_matched_admin_routes() {\n        assert_eq!(\n            run(send(&app(), \"/admin/stats\", None)).0,\n            StatusCode::UNAUTHORIZED\n        );\n        assert_eq!(\n            run(send(&app(), \"/admin/nope\", None)).0,\n            StatusCode::NOT_FOUND\n        );\n    }\n\n    #[test]\n    fn outer_layer_stamps_the_fallback_too() {\n        let (status, served_by, _) = run(send(&app(), \"/nowhere\", None));\n        assert_eq!(\n            (status, served_by.as_str()),\n            (StatusCode::NOT_FOUND, \"crabrix-lab\")\n        );\n    }\n}\n",
+    "task": "Implement `stamp` (run the rest of the stack, then insert `x-served-by: crabrix-lab`) and `require_token` (allow only `authorization: Bearer lab-token`, otherwise answer 401 `missing or wrong token` without calling `next`). The wiring is given. Run until `axum-middleware: all checks passed`.",
+    "success": "Public and admin requests answer 200, 401 and 404 exactly as listed, every response carries `x-served-by`, and both unit tests pass.",
+    "question": "The token check is applied with `.layer` on the whole app instead of `.route_layer` on the admin router. What changes?",
+    "answers": [
+      "Nothing; both apply only to matched routes",
+      "The public page and unknown paths now answer 401 too",
+      "Only the order of the response headers changes"
+    ],
+    "correctAnswer": 1,
+    "feedback": "`layer` wraps every route and the fallback, so the guard now runs for everything. `route_layer` limits it to matched routes of that router.",
+    "recall": [
+      {
+        "question": "In `Router::new().route(..).layer(a).layer(b)`, which middleware sees the request first?",
+        "answer": "`b`. Each `layer` wraps everything added before it, so the last layer is outermost: requests pass b, then a, then the handler, and responses return through a, then b."
+      },
+      {
+        "question": "Why does GET /admin/other answer 404, not 401, in the lab?",
+        "answer": "The token check is a `route_layer`, which runs only after a route matched. /admin/other matches nothing, so the fallback answers 404, and the outer `stamp` layer still adds `x-served-by`."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Middleware order does not matter, and an auth layer should wrap the whole application.",
+    "correction": "The last `layer` is outermost, and guards belong on the routes they protect, applied with `route_layer` so unknown paths stay 404.",
+    "traceSteps": [
+      {
+        "title": "Outer layer",
+        "detail": "`stamp` wraps everything, calls `next.run` and adds `x-served-by` to whatever comes back."
+      },
+      {
+        "title": "Route layer",
+        "detail": "For matched admin routes, `require_token` answers 401 early or calls the handler."
+      },
+      {
+        "title": "Fallback",
+        "detail": "Unmatched paths skip the route layer and reach the 404 fallback, still stamped."
+      }
+    ],
+    "transferChallenge": "Use `from_fn_with_state` to count rejected admin requests in shared state, expose the count at GET /admin/rejections behind the same guard, and test it.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Test Handlers In Memory with cargo test",
+        "concept": "Request::builder, oneshot, to_bytes and a hand-built runtime in tests"
+      },
+      {
+        "direction": "next",
+        "title": "From In-Memory Router to a Desktop Server",
+        "concept": "axum::serve, TcpListener and graceful shutdown, on desktop only"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "axum::middleware",
+      "url": "https://docs.rs/axum/0.8.9/axum/middleware/index.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-middleware.png",
+    "alt": "Diagram for Middleware with from_fn, layer and route_layer: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A from_fn layer reads content-length and answers 413 before the handler sees a body over 16 bytes."
+  },
+  "contentDigest": "7775a14d131f5d827a6f9274b70a985f486912483da292ae397f96d1079a2be5"
+}

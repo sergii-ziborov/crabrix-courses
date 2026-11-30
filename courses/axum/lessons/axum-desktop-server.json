@@ -1,0 +1,83 @@
+{
+  "id": "axum-desktop-server",
+  "parentID": "axum-service",
+  "order": 3,
+  "title": "From In-Memory Router to a Desktop Server",
+  "concept": "axum::serve, TcpListener and graceful shutdown, on desktop only",
+  "minutes": 20,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "Serve the same Router over TCP on a desktop with `TcpListener` and `axum::serve`, and know exactly what differs from the phone profile.",
+    "rule": "Keep Router construction in one function; only the desktop entry point binds a socket and serves it.",
+    "explanation": "Desktop only. Everything in this lesson runs on a Mac, Linux or Windows machine with Cargo, not in the Crabrix app. The phone profile has no qualified TCP listener, and the app's `cargo serve` adapter is std-only and refuses projects with dependencies.\n\nThe server needs features the phone labs left off. In Cargo.toml use `axum = \"=0.8.9\"` with its default features, which include the `tokio` and `http1` features behind `axum::serve`, and `tokio = { version = \"=1.54.1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"signal\"] }`. `#[tokio::main]` comes from macros and starts the multi-threaded runtime, net provides `TcpListener` and signal provides `ctrl_c`.\n\nThe entry point binds a listener and hands it to `axum::serve` together with the Router. `app()` is the same kind of function as in the phone labs, so every `oneshot` test you wrote still tests the server's behaviour. `with_graceful_shutdown` stops accepting new connections when Ctrl-C arrives and lets in-flight requests finish before `serve` returns. Bind 127.0.0.1 while you develop; inside a container you bind 0.0.0.0 so the port can be published.\n\nDesktop practice: run `cargo run` in one terminal, then `curl -i http://127.0.0.1:3000/health` in another; expect 200 with the body ok, and 404 for any other path. Press Ctrl-C and the server exits cleanly. This example was built and exercised that way while this course was authored.\n\nOn desktop you can also turn on what the phone profile left out: `Json` and `Query` with serde derive, tower-http layers for tracing, CORS, compression and timeouts, and an async database. The Task Ledger route in Cargo & Real Projects ships a complete desktop companion of this kind, with Axum 0.8.9, SQLx and SQLite, a Dockerfile, CI and an acceptance probe. Port the task service from this course into it as your next step, and keep its in-memory tests.",
+    "exampleCode": "// DESKTOP ONLY. Needs axum default features and tokio with\n// macros, rt-multi-thread, net and signal. Not for the phone.\nuse axum::{routing::get, Router};\n\nfn app() -> Router {\n    Router::new().route(\"/health\", get(|| async { \"ok\" }))\n}\n\n#[tokio::main]\nasync fn main() {\n    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\")\n        .await\n        .expect(\"port 3000 is free\");\n    println!(\"listening on http://{}\", listener.local_addr().unwrap());\n    axum::serve(listener, app())\n        .with_graceful_shutdown(async {\n            tokio::signal::ctrl_c().await.ok();\n        })\n        .await\n        .unwrap();\n}\n",
+    "exampleCaption": "Desktop only: the Router served over TCP on 127.0.0.1:3000 with graceful shutdown on Ctrl-C.",
+    "practiceCode": "// DESKTOP ONLY: read the port from the environment, keep app() unchanged.\nuse axum::{routing::get, Router};\n\nfn app() -> Router {\n    Router::new().route(\"/health\", get(|| async { \"ok\" }))\n}\n\n#[tokio::main]\nasync fn main() {\n    let port: u16 = std::env::var(\"PORT\")\n        .ok()\n        .and_then(|value| value.parse().ok())\n        .unwrap_or(3000);\n    let listener = tokio::net::TcpListener::bind((\"127.0.0.1\", port))\n        .await\n        .unwrap();\n    axum::serve(listener, app()).await.unwrap();\n}\n",
+    "task": "On a desktop, create a Cargo project with the dependency lines from the explanation, paste the example, run it and query /health and an unknown path with `curl -i`. Then move the task service's `app()` from the lab into it, keep its tests, and stop the server with Ctrl-C.",
+    "success": "You can name which lines are desktop-only, the server answers curl, and the in-memory tests still pass against the same `app()`.",
+    "question": "Which part of the desktop server can stay identical to the phone labs?",
+    "answers": [
+      "The `#[tokio::main]` entry point",
+      "The `app()` function that builds the Router",
+      "The `TcpListener` binding"
+    ],
+    "correctAnswer": 1,
+    "feedback": "Only the entry point changes. The Router built by `app()` is the same value whether `oneshot` or `axum::serve` drives it.",
+    "recall": [
+      {
+        "question": "Which features does the desktop example add beyond the phone profile, and what does each one enable?",
+        "answer": "Axum's default features, including `tokio` and `http1` for `axum::serve`; Tokio's `macros` for `#[tokio::main]`, `rt-multi-thread` for its default runtime, `net` for `TcpListener` and `signal` for `ctrl_c`."
+      },
+      {
+        "question": "What does `with_graceful_shutdown` change when you press Ctrl-C?",
+        "answer": "The server stops accepting new connections and lets in-flight requests finish before `serve` returns, instead of the process ending in the middle of a response."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Moving to a real server means rewriting the routes and their tests.",
+    "correction": "The Router is the same value; only the entry point changes from `oneshot` to a `TcpListener` and `axum::serve`.",
+    "traceSteps": [
+      {
+        "title": "Bind",
+        "detail": "`TcpListener::bind(\"127.0.0.1:3000\")` claims the port; this needs Tokio's net feature."
+      },
+      {
+        "title": "Serve",
+        "detail": "`axum::serve(listener, app())` accepts connections and drives the same Router."
+      },
+      {
+        "title": "Stop",
+        "detail": "`with_graceful_shutdown` waits for `ctrl_c`, then finishes in-flight requests and returns."
+      }
+    ],
+    "transferChallenge": "Serve the task service from the lab on desktop, create a task with `curl -i -X POST --data-binary 'write tests' http://127.0.0.1:3000/tasks/1`, repeat it and send a different title, and match the statuses with your in-memory tests.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Middleware with from_fn, layer and route_layer",
+        "concept": "Wrap handlers to add headers or reject requests early"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "axum::serve",
+      "url": "https://docs.rs/axum/0.8.9/axum/fn.serve.html"
+    },
+    {
+      "title": "Task Ledger companion source (ZIP)",
+      "url": "https://crabrix.com/examples/task-ledger-route.zip"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-desktop-server.png",
+    "alt": "Diagram for From In-Memory Router to a Desktop Server: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Desktop only: the Router served over TCP on 127.0.0.1:3000 with graceful shutdown on Ctrl-C."
+  },
+  "contentDigest": "365ddf02d75b430b3486aca2f240f2024e7c69a07dcd29c09b282b2db9d641ac"
+}

@@ -1,0 +1,942 @@
+{
+  "toolchain": {
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "rustfmt": "rustfmt 1.10.0-stable (b940084d7e 2026-09-28)",
+    "wasiRuntime": "node:wasi v22.13.1",
+    "host": "Darwin arm64"
+  },
+  "profile": "tokio = { version = \"=1.54.1\", default-features = false, features = [\"rt\", \"sync\"] }",
+  "labs": [
+    {
+      "id": "tokio-runtime-block-on",
+      "marker": "tokio-runtime-block-on: ok",
+      "contractSHA256": "fd4588779edf5cf092755769c6c32abe0ec1756210caa453757740eceacdbd82",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "main: spawned\ntask: runs\nmain: resumed\nmain: joined\ntokio-runtime-block-on: ok",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "main: spawned\ntask: runs\nmain: resumed\nmain: joined\ntokio-runtime-block-on: ok"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "\nthread 'main' (257469863) panicked at src/main.rs:14:5:\nnot yet implemented: build a current-thread Tokio runtime\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "wrong prediction: main resumes before the task runs",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "main: spawned\ntask: runs\nmain: resumed\nmain: joined",
+          "stderrTail": "assertion `left == right` failed: your prediction differs from the scheduler\n  left: [\"main: spawned\", \"task: runs\", \"main: resumed\", \"main: joined\"]\n right: [\"main: spawned\", \"main: resumed\", \"task: runs\", \"main: joined\"]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-task-handles",
+      "marker": "tokio-task-handles: ok",
+      "contractSHA256": "4004c82dfb8ad3f562457aef2d049da818902c68108cc68e824cebd1d0a5c8fd",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "completion order: [1, 3, 2, 0], cancelled: 1\ntokio-task-handles: ok",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "completion order: [1, 3, 2, 0], cancelled: 1\ntokio-task-handles: ok"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "thread 'main' (257473202) panicked at src/main.rs:18:5:\nnot yet implemented: drain 5 tasks\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "cancellations not counted",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "completion order: [1, 3, 2, 0], cancelled: 0",
+          "stderrTail": "assertion `left == right` failed: the aborted task is reported, not lost\n  left: 0\n right: 1\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-bounded-channel",
+      "marker": "tokio-bounded-channel: ok",
+      "contractSHA256": "16634bc51626e49fb04344f105e155f77320a7090bd9a0710fa9ca66a550fe2b",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "sent 1, queued 1\nsent 2, queued 2\nsent 3, queued 3\nfull: 4 was handed back\nafter close: drained [2, 3, 4], refused 5\ntokio-bounded-channel: ok",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "sent 1, queued 1\nsent 2, queued 2\nsent 3, queued 3\nfull: 4 was handed back\nafter close: drained [2, 3, 4], refused 5\ntokio-bounded-channel: ok"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "thread 'main' (257476910) panicked at src/main.rs:11:5:\nnot yet implemented: queued messages for a channel of 3\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "queued reports free slots",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "sent 1, queued 2\nsent 2, queued 1\nsent 3, queued 0",
+          "stderrTail": "assertion `left == right` failed\n  left: 0\n right: 3\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        {
+          "name": "drain without close (waits for a live sender)",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "sent 1, queued 1\nsent 2, queued 2\nsent 3, queued 3\nfull: 4 was handed back",
+          "stderrTail": "thread 'main' (257477929) panicked at src/main.rs:35:5:\nthe drain never ended: is the receiver closed before draining?\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-measure-backpressure",
+      "marker": "tokio-measure-backpressure: ok",
+      "contractSHA256": "3c1e979f21d43ddab18176a0996d13fa6a21cf4e41591399033e544eb7c44e57",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "item 2: queue full, producer waited\nitem 3: queue full, producer waited\nitem 4: queue full, producer waited\nitem 5: queue full, producer waited\nitem 6: queue full, producer waited\nitem 7: queue full, producer waited\nitem 8: queue full, producer waited\nitem 9: queue full, producer waited\nitem 10: queue full, producer waited\nitem 11: queue full, producer waited\nStats { sent: 12, full: 10, peak_queued: 2 }\ntokio-measure-backpressure: ok full=10",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "item 2: queue full, producer waited\nitem 3: queue full, producer waited\nitem 4: queue full, producer waited\nitem 5: queue full, producer waited\nitem 6: queue full, producer waited\nitem 7: queue full, producer waited\nitem 8: queue full, producer waited\nitem 9: queue full, producer waited\nitem 10: queue full, producer waited\nitem 11: queue full, producer waited\nStats { sent: 12, full: 10, peak_queued: 2 }\ntokio-measure-backpressure: ok full=10"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "\nthread 'main' (257478798) panicked at src/main.rs:29:5:\nnot yet implemented: send 0 on a queue with 2 free slots, update Stats { sent: 0, full: 0, peak_queued: 0 }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "waits not counted",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "Stats { sent: 12, full: 0, peak_queued: 2 }",
+          "stderrTail": "thread 'main' (257479648) panicked at src/main.rs:76:5:\na slow consumer must make the producer wait\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-semaphore-concurrency",
+      "marker": "tokio-semaphore-concurrency: ok",
+      "contractSHA256": "ef81a187aa921ab6c4925fca7811d31a7573665d0b2fdc6912109c17b9d1b103",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "results [1, 4, 9, 16, 25, 36], peak alive 2\ntokio-semaphore-concurrency: ok peak=2",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "results [1, 4, 9, 16, 25, 36], peak alive 2\ntokio-semaphore-concurrency: ok peak=2"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "\nthread 'main' (257480887) panicked at src/main.rs:43:5:\nnot yet implemented: process [1, 2, 3, 4, 5, 6] with 2 permits, 0 alive\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "one job holds both permits",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "results [1, 4, 9, 16, 25, 36], peak alive 1",
+          "stderrTail": "assertion `left == right` failed: two jobs overlap, never three\n  left: 1\n right: 2\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-watch-shutdown",
+      "marker": "tokio-watch-shutdown: ok",
+      "contractSHA256": "85dd3ec6c2528300dbf48c153f72889ab01fbbad314738d2f0755a5557cb61ff",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "accepted 6, processed [1, 2, 3, 4, 5, 6]\ntokio-watch-shutdown: ok processed=6",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "accepted 6, processed [1, 2, 3, 4, 5, 6]\ntokio-watch-shutdown: ok processed=6"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'main' (257483486) panicked at src/main.rs:95:29:\ncalled `Result::unwrap()` on an `Err` value: JoinError::Panic(Id(1), \"not yet implemented: stop admission and drain 6 messages after []\", ...)"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "returns on stop without draining",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "accepted 6, processed []",
+          "stderrTail": "assertion `left == right` failed: an accepted message was lost\n  left: 0\n right: 6\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        {
+          "name": "drains without closing",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "thread 'main' (257485480) panicked at src/main.rs:88:5:\nworker still waits in recv: did it close the receiver?\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-cancel-safety",
+      "marker": "tokio-cancel-safety: ok",
+      "contractSHA256": "b18ed751d8078e76e63343d9c4d21b256a9e33572f8e6cbefac7c8901f32c9c8",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "accepted 5, processed [1, 2, 3, 4, 5]\ntokio-cancel-safety: ok processed=5",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "accepted 5, processed [1, 2, 3, 4, 5]\ntokio-cancel-safety: ok processed=5"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "accepted 5, processed [1, 2, 3]\nlost [4, 5]: they lived only inside the dropped future",
+          "stderrTail": "thread 'main' (257486549) panicked at src/main.rs:109:5:\naccepted messages were lost\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "accepted 5, processed [1, 2, 3]\nlost [4, 5]: they lived only inside the dropped future"
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [],
+      "passed": true
+    },
+    {
+      "id": "tokio-blocking-in-async",
+      "marker": "tokio-blocking-in-async: ok",
+      "contractSHA256": "66ebdf878a80d994f1358dbb46a72b6be202fcf39f927e33d48f356393a168df",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "blocking:    heartbeat ticks during work = 0\ncooperative: heartbeat ticks during work = 20\ntokio-blocking-in-async: ok ticks=20",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "blocking:    heartbeat ticks during work = 0\ncooperative: heartbeat ticks during work = 20\ntokio-blocking-in-async: ok ticks=20"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "blocking:    heartbeat ticks during work = 0",
+          "stderrTail": "thread 'main' (257488361) panicked at src/main.rs:24:5:\nnot yet implemented: checksum 40000 items in chunks of 2000\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "blocking:    heartbeat ticks during work = 0"
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "chunks without yielding",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "blocking:    heartbeat ticks during work = 0\ncooperative: heartbeat ticks during work = 0",
+          "stderrTail": "thread 'main' (257489485) panicked at src/main.rs:66:5:\nthe heartbeat should run between chunks\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-oneshot-reply",
+      "marker": "tokio-oneshot-reply: ok",
+      "contractSHA256": "54ee469428afed913952102fb936743090e0c50f630fa87cedeea7ac54c5e35b",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "replies [5, 15, 35, 135], final total 135, late call Err(ActorStopped)\ntokio-oneshot-reply: ok total=135",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "replies [5, 15, 35, 135], final total 135, late call Err(ActorStopped)\ntokio-oneshot-reply: ok total=135"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'main' (257491017) panicked at src/main.rs:56:45:\ncalled `Result::unwrap()` on an `Err` value: NoReply"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "unwraps a reply nobody waits for",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'main' (257492469) panicked at src/main.rs:70:33:\ncalled `Result::unwrap()` on an `Err` value: NoReply"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tokio-stuck-task-debugging",
+      "marker": "tokio-stuck-task-debugging: ok",
+      "contractSHA256": "27a250c0d120db387e6963bd98d8873dc3e51f9e47846bac6e9edf8b289e2814",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "worker: got job 2\nworker: waiting in recv (total 3)\nworker: got job 3\nworker: waiting in recv (total 6)\nworker: got job 4\nworker: waiting in recv (total 10)\nmain: sent job 5, free 3\nmain: producer done, dropped its sender\nworker: got job 5\nworker: waiting in recv (total 15)\nworker: queue closed, exiting\ntokio-stuck-task-debugging: ok total=15",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "worker: got job 2\nworker: waiting in recv (total 3)\nworker: got job 3\nworker: waiting in recv (total 6)\nworker: got job 4\nworker: waiting in recv (total 10)\nmain: sent job 5, free 3\nmain: producer done, dropped its sender\nworker: got job 5\nworker: waiting in recv (total 15)\nworker: queue closed, exiting\ntokio-stuck-task-debugging: ok total=15"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "worker: waiting in recv (total 1)\nworker: got job 2\nworker: waiting in recv (total 3)\nworker: got job 3\nworker: waiting in recv (total 6)\nworker: got job 4\nworker: waiting in recv (total 10)\nmain: sent job 5, free 3\nmain: producer done, dropped its sender\nworker: got job 5\nworker: waiting in recv (total 15)\nstuck: worker still running, 1 sender(s) alive",
+          "stderrTail": "thread 'main' (257493759) panicked at src/main.rs:88:13:\nthe pipeline is stuck; read the trace above\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "worker: waiting in recv (total 1)\nworker: got job 2\nworker: waiting in recv (total 3)\nworker: got job 3\nworker: waiting in recv (total 6)\nworker: got job 4\nworker: waiting in recv (total 10)\nmain: sent job 5, free 3\nmain: producer done, dropped its sender\nworker: got job 5\nworker: waiting in recv (total 15)\nstuck: worker still running, 1 sender(s) alive"
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [],
+      "passed": true
+    },
+    {
+      "id": "tokio-producer-consumer-lab",
+      "marker": "tokio-producer-consumer-lab: ok",
+      "contractSHA256": "30862b566e5046e8e979c7dcc68648375d393472e7d0aadc564c6bca5a079728",
+      "starterIsShipped": true,
+      "manifestProfile": true,
+      "rustfmtClean": {
+        "starter": true,
+        "solution": true
+      },
+      "solution": {
+        "native": {
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "accepted 19 (full waits 8, refused Some(19)); processed 19, drained 4, peak in flight 2\ntokio-producer-consumer-lab: ok accepted=19 processed=19",
+          "stderrTail": ""
+        },
+        "test": {
+          "exit": 0,
+          "timedOut": false,
+          "passed": true,
+          "summary": "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 0,
+          "timedOut": false,
+          "printedSuccess": true,
+          "stdoutTail": "accepted 19 (full waits 8, refused Some(19)); processed 19, drained 4, peak in flight 2\ntokio-producer-consumer-lab: ok accepted=19 processed=19"
+        },
+        "lockUnchanged": true
+      },
+      "starter": {
+        "native": {
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'main' (257496085) panicked at src/main.rs:167:6:\nthe producer task failed: JoinError::Panic(Id(2), \"not yet implemented: offer 40 items to a queue of 4 (stop = false)\", ...)"
+        },
+        "test": {
+          "exit": 101,
+          "timedOut": false,
+          "passed": false,
+          "summary": "test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        },
+        "wasm": {
+          "built": true,
+          "exit": 134,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": ""
+        },
+        "lockUnchanged": true
+      },
+      "mutants": [
+        {
+          "name": "shutdown without close",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "",
+          "stderrTail": "thread 'main' (257497123) panicked at src/main.rs:181:5:\nworker never finished: is the queue closed and drained?\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        {
+          "name": "refused item counted as accepted",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "accepted 20 (full waits 8, refused Some(19)); processed 19, drained 4, peak in flight 2",
+          "stderrTail": "assertion `left == right` failed: every accepted item, exactly once\n  left: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]\n right: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        },
+        {
+          "name": "in-flight jobs not joined",
+          "compiled": true,
+          "exit": 101,
+          "timedOut": false,
+          "printedSuccess": false,
+          "stdoutTail": "accepted 19 (full waits 8, refused Some(19)); processed 14, drained 4, peak in flight 2",
+          "stderrTail": "assertion `left == right` failed: every accepted item, exactly once\n  left: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]\n right: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+        }
+      ],
+      "passed": true
+    }
+  ],
+  "examples": [
+    {
+      "id": "tokio-blocking-in-async",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "sum 1249975000: ticks during loop 0, during yields 5\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "sum 1249975000: ticks during loop 0, during yields 5\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-bounded-channel",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "drained a\ndrained b\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "drained a\ndrained b\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-cancel-safety",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "next message: Some(2)\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "next message: Some(2)\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-desktop-runtime",
+      "profile": "desktop tokio full",
+      "native": {
+        "exit": 0,
+        "stdout": "done 15\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-measure-backpressure",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "received 6, producer waited 2 times\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "received 6, producer waited 2 times\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-oneshot-reply",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "answer: 9\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "answer: 9\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-producer-consumer-lab",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "accepted [0, 1], processed [0, 1]\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "accepted [0, 1], processed [0, 1]\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-runtime-block-on",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "block_on returned 42\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "block_on returned 42\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-semaphore-concurrency",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "total 55, permits back: 2\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "total 55, permits back: 2\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-stuck-task-debugging",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "strong senders: 1\nobserver can upgrade: false\nworker: got 1\nworker: got 2\nworker: got 3\nworker: channel closed\nworker handled 3\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "strong senders: 1\nobserver can upgrade: false\nworker: got 1\nworker: got 2\nworker: got 3\nworker: channel closed\nworker handled 3\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-task-handles",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "sum 60, cancelled 1\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "sum 60, cancelled 1\n"
+      },
+      "passed": true
+    },
+    {
+      "id": "tokio-watch-shutdown",
+      "profile": "device rt+sync",
+      "native": {
+        "exit": 0,
+        "stdout": "worker stopped after 1 round(s)\n"
+      },
+      "wasm": {
+        "exit": 0,
+        "stdout": "worker stopped after 1 round(s)\n"
+      },
+      "passed": true
+    }
+  ],
+  "allPassed": true
+}

@@ -1,0 +1,84 @@
+{
+  "id": "axum-error-type",
+  "parentID": "axum-responses",
+  "order": 1,
+  "title": "Errors That Become Responses",
+  "concept": "One error enum, one IntoResponse impl, and the ? operator in handlers",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Return `Result<T, ApiError>` from handlers, convert lower-level errors with `From` and `?`, and decide each error's status in a single `IntoResponse` impl.",
+    "rule": "Handlers return Result, and the error type's IntoResponse impl is the one place that maps failures to statuses and safe messages.",
+    "explanation": "`Result<T, E>` implements `IntoResponse` when both `T` and `E` do. That makes the ordinary Rust error style work in handlers: return `Result<String, ApiError>`, use `?` on fallible steps and let the error convert itself into a response. The lab's `ApiError` has three variants, and its `IntoResponse` impl maps them to 400, 404 and 410 with fixed messages. Every handler that returns `ApiError` gets the same statuses, and changing a status is a one-line edit.\n\n`?` converts errors through `From`. Parsing the raw capture with `raw.parse::<u32>()` fails with `ParseIntError`; `impl From<ParseIntError> for ApiError` lets `?` turn it into `ApiError::BadId` with the parse message. Here the handler takes `Path<String>` and parses it itself, so a bad id gets your message, bad task id: invalid digit found in string, instead of Axum's default rejection text. Another way is to take `Result<Path<u32>, PathRejection>` and map the rejection.\n\nChoose statuses by what the client can do next. 400 means the request itself is malformed. 404 means the resource does not exist. 409 means it conflicts with the current state. 410 Gone says the resource existed and was removed on purpose. For unexpected internal failures, answer a generic 500 and keep details such as file paths or lock errors in logs: they help attackers and confuse clients.\n\nCrates such as thiserror derive `Display` and `From` for error enums. They are procedural macros and belong to the desktop profile; here `From` is written by hand. A panic is not an error response: on a desktop server a panicking handler drops the connection unless a catch-panic layer is installed, so never `unwrap` an expected failure.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test variant` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::Body,\n    http::{header, Request, StatusCode},\n    response::{IntoResponse, Response},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nenum AuthError {\n    MissingToken,\n    Forbidden,\n}\n\nimpl IntoResponse for AuthError {\n    fn into_response(self) -> Response {\n        match self {\n            AuthError::MissingToken => (StatusCode::UNAUTHORIZED, \"log in first\").into_response(),\n            AuthError::Forbidden => (StatusCode::FORBIDDEN, \"admins only\").into_response(),\n        }\n    }\n}\n\nasync fn admin(headers: axum::http::HeaderMap) -> Result<&'static str, AuthError> {\n    let token = headers\n        .get(header::AUTHORIZATION)\n        .ok_or(AuthError::MissingToken)?;\n    if token != \"admin\" {\n        return Err(AuthError::Forbidden);\n    }\n    Ok(\"welcome, admin\")\n}\n\nfn main() {\n    let app: Router = Router::new().route(\"/admin\", get(admin));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for token in [None, Some(\"guest\"), Some(\"admin\")] {\n            let mut request = Request::builder().uri(\"/admin\");\n            if let Some(token) = token {\n                request = request.header(header::AUTHORIZATION, token);\n            }\n            let response = app\n                .clone()\n                .oneshot(request.body(Body::empty()).unwrap())\n                .await\n                .unwrap();\n            println!(\"{token:?} -> {}\", response.status());\n        }\n    });\n}\n",
+    "exampleCaption": "An AuthError enum answers 401 without a token, 403 for a guest and lets the admin through.",
+    "practiceCode": "//! Lab: one error enum, one `IntoResponse` impl, and `?` in handlers.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::Path,\n    http::{Request, StatusCode},\n    response::{IntoResponse, Response},\n    routing::get,\n    Router,\n};\nuse std::num::ParseIntError;\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n#[derive(Debug)]\nenum ApiError {\n    BadId(String),\n    NotFound(u32),\n    Archived(u32),\n}\n\nimpl From<ParseIntError> for ApiError {\n    fn from(error: ParseIntError) -> Self {\n        ApiError::BadId(error.to_string())\n    }\n}\n\nimpl IntoResponse for ApiError {\n    fn into_response(self) -> Response {\n        // TODO: BadId -> 400 \"bad task id: REASON\", NotFound -> 404\n        // \"task ID not found\", Archived -> 410 \"task ID was archived\".\n        todo!(\"map each variant to a status and a message\")\n    }\n}\n\nconst TASKS: [(u32, &str, bool); 3] = [\n    (1, \"write docs\", false),\n    (2, \"fix login\", false),\n    (3, \"old idea\", true),\n];\n\nfn find(id: u32) -> Result<&'static str, ApiError> {\n    todo!(\"look the id up in TASKS: missing -> NotFound, archived -> Archived\")\n}\n\nasync fn show(Path(raw): Path<String>) -> Result<String, ApiError> {\n    // TODO: parse with ?, reject 0 as BadId(\"ids start at 1\"),\n    // then return \"task ID: TITLE\" using find(id)?.\n    todo!(\"parse, validate and look up the task\")\n}\n\nfn app() -> Router {\n    Router::new().route(\"/tasks/{id}\", get(show))\n}\n\nasync fn send(app: &Router, uri: &str) -> (StatusCode, String) {\n    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let app = app();\n        let checks = [\n            (\"/tasks/1\", StatusCode::OK, \"task 1: write docs\"),\n            (\"/tasks/2\", StatusCode::OK, \"task 2: fix login\"),\n            (\"/tasks/99\", StatusCode::NOT_FOUND, \"task 99 not found\"),\n            (\"/tasks/3\", StatusCode::GONE, \"task 3 was archived\"),\n            (\n                \"/tasks/0\",\n                StatusCode::BAD_REQUEST,\n                \"bad task id: ids start at 1\",\n            ),\n            (\n                \"/tasks/abc\",\n                StatusCode::BAD_REQUEST,\n                \"bad task id: invalid digit found in string\",\n            ),\n        ];\n        for (uri, status, body) in checks {\n            let actual = send(&app, uri).await;\n            assert_eq!(actual, (status, body.to_owned()), \"GET {uri}\");\n            println!(\"GET {uri} -> {} {}\", actual.0, actual.1);\n        }\n    });\n    println!(\"axum-error-type: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn every_variant_has_its_own_status() {\n        assert_eq!(\n            ApiError::BadId(\"x\".into()).into_response().status(),\n            StatusCode::BAD_REQUEST\n        );\n        assert_eq!(\n            ApiError::NotFound(7).into_response().status(),\n            StatusCode::NOT_FOUND\n        );\n        assert_eq!(\n            ApiError::Archived(3).into_response().status(),\n            StatusCode::GONE\n        );\n    }\n\n    #[test]\n    fn question_mark_converts_parse_errors() {\n        let (status, body) = run(send(&app(), \"/tasks/-4\"));\n        assert_eq!(status, StatusCode::BAD_REQUEST);\n        assert!(body.starts_with(\"bad task id:\"), \"{body}\");\n    }\n}\n",
+    "task": "Implement `IntoResponse for ApiError` (BadId 400 with `bad task id: REASON`, NotFound 404 with `task ID not found`, Archived 410 with `task ID was archived`), `find` (missing is NotFound, archived is Archived) and `show` (parse with `?`, reject 0, then `find(id)?`). Run until `axum-error-type: all checks passed`.",
+    "success": "The six requests return 200, 200, 404, 410, 400 and 400 with the exact messages, and both unit tests pass.",
+    "question": "Where should the decision that NotFound means 404 live in this design?",
+    "answers": [
+      "In every handler, just before each return",
+      "Once, in the `IntoResponse` impl of `ApiError`",
+      "In the router's fallback handler"
+    ],
+    "correctAnswer": 1,
+    "feedback": "The error type owns the mapping. Handlers say what went wrong; `IntoResponse` decides how that looks over HTTP.",
+    "recall": [
+      {
+        "question": "What makes `let id: u32 = raw.parse()?;` compile inside a handler that returns `Result<String, ApiError>`?",
+        "answer": "`parse::<u32>()` fails with `ParseIntError`, and `?` converts it through `From<ParseIntError> for ApiError`, which the lab implements. Without that impl the line does not compile."
+      },
+      {
+        "question": "Why map an unexpected internal failure to a generic 500 body instead of returning the error's text?",
+        "answer": "Internal details such as file paths, SQL or lock errors help attackers and confuse clients. Log the detail and answer a stable, safe message; expected failures such as 404 or 409 get precise, documented bodies."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Each handler should build its own error responses with ad hoc statuses.",
+    "correction": "One error enum with one `IntoResponse` impl keeps statuses consistent, and `?` with `From` keeps handlers short.",
+    "traceSteps": [
+      {
+        "title": "Fail",
+        "detail": "`raw.parse()?` or `find(id)?` returns early with an `ApiError`."
+      },
+      {
+        "title": "Convert",
+        "detail": "`Result<String, ApiError>` uses the error's `IntoResponse`, which picks status and message."
+      },
+      {
+        "title": "Answer",
+        "detail": "The client sees 400, 404 or 410 with the fixed text; the handler never formats a status itself."
+      }
+    ],
+    "transferChallenge": "Add `ApiError::Internal(String)` that logs its detail with `eprintln!` but answers 500 with the body internal error, and write a test proving the detail never appears in the response body.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Status, Headers and Bodies with IntoResponse",
+        "concept": "Tuples, StatusCode and your own types become responses"
+      },
+      {
+        "direction": "next",
+        "title": "Lab: Tasks with State, Path, 200, 404 and 409",
+        "concept": "Combine State, Path and a body into one consistent task contract"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "Error handling in axum",
+      "url": "https://docs.rs/axum/0.8.9/axum/error_handling/index.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-error-type.png",
+    "alt": "Diagram for Errors That Become Responses: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "An AuthError enum answers 401 without a token, 403 for a guest and lets the admin through."
+  },
+  "contentDigest": "ccf42a6d85ec5ce3d48bdcdce712dfa65c2d1bdda13f35a2d4c4a300053af3d8"
+}

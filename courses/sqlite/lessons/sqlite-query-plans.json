@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-query-plans",
+  "parentID": "sqlite-indexes",
+  "order": 0,
+  "title": "Read EXPLAIN QUERY PLAN",
+  "concept": "SCAN, SEARCH, COVERING INDEX and TEMP B-TREE, and the leftmost-prefix rule",
+  "minutes": 25,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "Prefix a query with `EXPLAIN QUERY PLAN` and SQLite shows, without running it, whether it will read every row, jump through an index or sort afterwards.",
+    "rule": "Read every plan line: `SCAN table` reads all rows, `SEARCH … USING INDEX` jumps to matching rows, `COVERING INDEX` never touches the table, and `USE TEMP B-TREE FOR ORDER BY` sorts the result after reading it.",
+    "explanation": "An index is a separate, sorted copy of some columns plus the rowid. With `CREATE INDEX orders_by_customer ON orders (customer_id)`, finding customer 3's orders becomes a binary search in that sorted copy instead of a walk over every order. The price is space and extra work on every INSERT and DELETE, and on every UPDATE of an indexed column, so add indexes for the queries your screens actually run.\n\n`EXPLAIN QUERY PLAN SELECT …` returns rows whose `detail` column describes the plan; the query itself does not run. On a 300-row `orders` table without an index, the query for one customer's paid orders, newest first, shows two lines: `SCAN orders`, which reads all 300 rows, and `USE TEMP B-TREE FOR ORDER BY`, which collects the matches and sorts them. With a suitable index it becomes one line such as `SEARCH orders USING INDEX orders_by_customer_status_created (customer_id=? AND status=?)`. The parentheses list the index columns used for the lookup; `?` stands for a value taken from the query. The Crabrix host allows `EXPLAIN QUERY PLAN`, even in read-only requests; only PRAGMA is denied.\n\n`COVERING INDEX` means every column the query needs is in the index, so SQLite never reads the table: `SELECT count(*) FROM orders WHERE customer_id = ?1` is covered by any index that starts with `customer_id`. `SEARCH orders USING INTEGER PRIMARY KEY (rowid=?)` is a lookup by primary key, the cheapest of all.\n\nA multi-column index is sorted by its first column, then by the second within equal first values, and so on, like a phone book sorted by last name and then first name. SQLite can search it only from the left: an index on `(customer_id, status, created_at)` serves `customer_id = ?`, `customer_id = ? AND status = ?`, and both plus a range or sort on `created_at`, but not `status = ?` alone, which still shows `SCAN orders`. This is the leftmost-prefix rule, and it decides the column order in the next lab.\n\nPlans depend on the data and on the SQLite version, so check them on realistic data and keep the check next to the query it protects. `ANALYZE` collects statistics that help the planner choose between indexes; the Crabrix host runs it, because it is not a PRAGMA. The exact `detail` wording has changed between SQLite releases, so a test should look for the essential words, such as `SEARCH`, the index columns and the absence of `TEMP B-TREE`, rather than compare whole lines.\n\nTerminal practice: Build the 300-row `orders` table from the next lab's task in `shop.db` with one `WITH RECURSIVE` insert, then run `sqlite3 shop.db \"EXPLAIN QUERY PLAN SELECT id FROM orders WHERE customer_id = 3\"`. Add `CREATE INDEX orders_by_customer ON orders (customer_id)` and run it again, then try `WHERE status = 'paid'` alone and an ORDER BY on `created_at`.",
+    "exampleCode": "// The `detail` column of EXPLAIN QUERY PLAN, captured from real SQLite.\nfn reading(detail: &str) -> &'static str {\n    if detail.starts_with(\"USE TEMP B-TREE\") {\n        \"sorts the result after reading it\"\n    } else if detail.starts_with(\"SEARCH\") && detail.contains(\"COVERING INDEX\") {\n        \"jumps into an index and never touches the table\"\n    } else if detail.starts_with(\"SEARCH\") {\n        \"jumps into an index, then reads matching table rows\"\n    } else if detail.starts_with(\"SCAN\") && detail.contains(\"INDEX\") {\n        \"walks a whole index in order\"\n    } else if detail.starts_with(\"SCAN\") {\n        \"reads every row of the table\"\n    } else {\n        \"see the SQLite EXPLAIN QUERY PLAN documentation\"\n    }\n}\n\nfn main() {\n    let plans = [\n        \"SCAN orders\",\n        \"USE TEMP B-TREE FOR ORDER BY\",\n        \"SEARCH orders USING INDEX orders_by_customer (customer_id=?)\",\n        \"SEARCH orders USING COVERING INDEX orders_by_customer (customer_id=?)\",\n        \"SCAN orders USING INDEX orders_by_created\",\n    ];\n    for detail in plans {\n        println!(\"{detail}\\n  -> {}\", reading(detail));\n    }\n}\n",
+    "exampleCaption": "Five real `detail` lines from SQLite, each translated into what the database will do.",
+    "practiceCode": "// Paste plan lines from the terminal and teach `reading` the ones\n// it cannot explain yet.\nfn reading(detail: &str) -> &'static str {\n    if detail.starts_with(\"SCAN\") {\n        \"reads every row\"\n    } else {\n        \"not classified yet\"\n    }\n}\n\nfn main() {\n    for detail in [\n        \"SCAN orders\",\n        \"SEARCH orders USING INTEGER PRIMARY KEY (rowid=?)\",\n        \"USE TEMP B-TREE FOR DISTINCT\",\n    ] {\n        println!(\"{detail} -> {}\", reading(detail));\n    }\n}\n",
+    "task": "Extend `reading` in `practiceCode` so it also explains `SEARCH … USING INTEGER PRIMARY KEY (rowid=?)` and `USE TEMP B-TREE FOR DISTINCT`. Then capture plans in the terminal for three queries of your own app and classify every line.",
+    "success": "Every plan line from your queries gets a specific explanation, and for each query you can say whether it scans, searches or sorts.",
+    "question": "With only `CREATE INDEX ix ON orders (customer_id, status)`, what does `EXPLAIN QUERY PLAN SELECT * FROM orders WHERE status = 'paid'` report?",
+    "answers": [
+      "`SEARCH orders USING INDEX ix (status=?)`",
+      "`SEARCH orders USING INDEX ix (customer_id=? AND status=?)`",
+      "`SEARCH orders USING COVERING INDEX ix (status=?)`",
+      "`SCAN orders`, because `status` is not the leftmost column of `ix`"
+    ],
+    "correctAnswer": 3,
+    "feedback": "An index can be searched only from its leftmost column. `status` alone is the second column, so SQLite reads the whole table.",
+    "recall": [
+      {
+        "question": "What does each line say SQLite will do?",
+        "code": "SEARCH orders USING INDEX ix (customer_id=?)\nUSE TEMP B-TREE FOR ORDER BY",
+        "answer": "It jumps into `ix` for one customer's rows, reads each matching table row, then sorts the collected rows because the index order does not match the ORDER BY. Adding the sort column to the index after the equality columns removes the sort."
+      },
+      {
+        "question": "Why does an index make writes slower, and what follows for choosing indexes?",
+        "answer": "Every INSERT and DELETE, and every UPDATE of an indexed column, must also update the index's sorted copy. Index the lookups and sorts your screens really run, and prefer one composite index that serves several queries over several single-column ones."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“An index on a column is used by every query that mentions that column.”",
+    "correction": "A multi-column index can be searched only from its leftmost column onward. `status = ?` alone cannot use an index that starts with `customer_id`.",
+    "traceSteps": [
+      {
+        "title": "Before",
+        "detail": "`SCAN orders` plus `USE TEMP B-TREE FOR ORDER BY`: all 300 rows are read and the matches sorted."
+      },
+      {
+        "title": "One column",
+        "detail": "With `(customer_id)` the plan is `SEARCH … (customer_id=?)`, about 43 rows, but the sort remains."
+      },
+      {
+        "title": "Leftmost prefix",
+        "detail": "`WHERE status = 'paid'` alone still shows `SCAN orders`, because the index starts with `customer_id`."
+      }
+    ],
+    "transferChallenge": "Pick the slowest list screen of your own app, capture its plan, and write down the single index you would add, the plan line you expect afterwards and which writes it makes slower.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Migrate v1 to v2 Without Losing Rows",
+        "concept": "Table rebuild in one transaction"
+      },
+      {
+        "direction": "previous",
+        "title": "Query the Right Rows in a Stable Order",
+        "concept": "Filter, join and order by the intended relationship"
+      },
+      {
+        "direction": "next",
+        "title": "Choose a Composite Index",
+        "concept": "Equality columns first, then the sort column"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "EXPLAIN QUERY PLAN",
+      "url": "https://www.sqlite.org/eqp.html"
+    },
+    {
+      "title": "Query planning",
+      "url": "https://www.sqlite.org/queryplanner.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-query-plans.png",
+    "alt": "Diagram for Read EXPLAIN QUERY PLAN: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Five real `detail` lines from SQLite, each translated into what the database will do."
+  },
+  "contentDigest": "7a95381dc78fe02b5d5458c6162ebe84b94936e872366fc229bd7e5e33c3152f"
+}

@@ -1,0 +1,80 @@
+{
+  "concept": "mpsc::channel(capacity), try_send, capacity and Receiver::close",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Completion order, cancellation, detached tasks and panics",
+        "direction": "previous",
+        "title": "Own Every Task: JoinHandle and JoinSet"
+      },
+      {
+        "concept": "Counting Full results, peak occupancy and printed wait events",
+        "direction": "next",
+        "title": "Where the Producer Waits"
+      }
+    ],
+    "correction": "A full bounded channel makes `send` wait and makes `try_send` hand the message back. Nothing is dropped unless you drop it or drop the receiver.",
+    "misconception": "A bounded channel only limits throughput; once it is full, extra messages are quietly dropped.",
+    "traceSteps": [
+      {
+        "detail": "Three `try_send` calls succeed; `queued` reports 1, 2, 3 and the fourth gets `Full(4)` back.",
+        "title": "Fill"
+      },
+      {
+        "detail": "`recv` returns 1, `queued` drops to 2, and `try_send(4)` now succeeds.",
+        "title": "Free a slot"
+      },
+      {
+        "detail": "`close_and_drain` closes the receiver and receives 2, 3 and 4, then `None`.",
+        "title": "Close"
+      },
+      {
+        "detail": "`send(5)` returns `Err` holding 5: refused, not accepted, not lost.",
+        "title": "Refuse"
+      }
+    ],
+    "transferChallenge": "Change the scenario so the receiver is dropped instead of closed before draining. Predict which messages are lost and what the next `send` returns, then explain which version a shutdown should use."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-bounded-channel",
+  "illustration": {
+    "alt": "Diagram for A Bounded Queue and What Closing Means: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A queue of two fills up, refuses a third message, closes, refuses a fourth, and still delivers the two it accepted.",
+    "path": "media/tokio-bounded-channel.png"
+  },
+  "minutes": 20,
+  "order": 0,
+  "parentID": "tokio-queues-limits",
+  "title": "A Bounded Queue and What Closing Means",
+  "writing": {
+    "answers": [
+      "The three queued messages are discarded",
+      "Senders wait until the receiver is reopened",
+      "New sends fail, and the three queued messages can still be received before `recv` returns `None`",
+      "`recv` returns `None` immediately"
+    ],
+    "correctAnswer": 2,
+    "exampleCaption": "A queue of two fills up, refuses a third message, closes, refuses a fourth, and still delivers the two it accepted.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::mpsc;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (tx, mut rx) = mpsc::channel::<&str>(2);\n        tx.send(\"a\").await.unwrap();\n        tx.send(\"b\").await.unwrap();\n        assert!(tx.try_send(\"c\").is_err()); // full: 2 of 2 used\n        assert_eq!(tx.capacity(), 0);\n        rx.close(); // stop admission; \"a\" and \"b\" stay queued\n        assert!(tx.send(\"d\").await.is_err());\n        while let Some(msg) = rx.recv().await {\n            println!(\"drained {msg}\");\n        }\n    });\n}\n",
+    "explanation": "`tokio::sync::mpsc::channel(capacity)` creates a multi-producer, single-consumer queue with a fixed number of slots. The capacity must be at least 1; zero panics. `Sender` can be cloned for many producers; there is one `Receiver`. `send(value).await` takes a free slot, or waits until the consumer frees one. `try_send(value)` never waits: it returns `TrySendError::Full(value)` or `TrySendError::Closed(value)` and hands the value back. That is the point of a bounded queue: memory is capped at `capacity` messages, and a fast producer is slowed to the consumer's pace instead of building a backlog.\n\n`mpsc::unbounded_channel()` also exists. Its `send` never waits, which is fine when the producer is naturally limited (for example, one message per user action), and dangerous when the producer is simply faster than the consumer: the queue then grows until memory runs out, and every message waits longer than the one before it.\n\nYou can observe occupancy from the sender side. `capacity()` is the number of free slots right now, and `max_capacity()` is the bound you chose, so `max_capacity() - capacity()` is the number of occupied slots. A slot taken with `reserve()` counts as occupied before any message is written into it. On the receiver side, `len()` counts the messages in the buffer.\n\nA channel can end in two ways. When every `Sender` has been dropped, `recv` returns the remaining buffered messages and then `None`. When the consumer calls `Receiver::close()`, every later `send` returns `Err(SendError(value))` and `try_send` returns `Closed(value)`, but messages already in the buffer can still be received; `recv` returns `None` once they are drained. Dropping the `Receiver` is different again: the buffered messages are dropped with it. Close and drain means \"stopped\"; drop means \"lost\".\n\nThis gives a precise contract for the rest of the course. A message is accepted when its `send` returned `Ok`: it is in the queue, and the consumer is now responsible for it. A send that returned `Err` was refused, and the producer still holds the value to retry, log or report. The final lab asserts exactly this: every accepted message is processed once, and a refused one is never counted.\n\nThe lab has two TODOs. `queued` computes occupied slots from the sender. `close_and_drain` closes the receiver and then receives until `None`. The scenario fills a queue of 3, gets `Full` for the fourth message, frees a slot, closes, drains `[2, 3, 4]` and checks that the next send is refused. The drain runs as a task with a 100-turn watchdog, because the scenario's sender stays alive: a drain that forgets `close` fails with a message instead of waiting forever.\n\nTerminal practice: `cargo run` shows the occupancy after each send; `cargo test close` runs only the closing test; `grep -n \"try_send\" src/main.rs` lists every place that refuses to wait.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-bounded-channel: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "`close` stops admission only. Accepted messages stay in the buffer and are drained by `recv`; dropping the receiver is what would discard them.",
+    "practiceCode": "let (tx, mut rx) = mpsc::channel(4);\ntx.send(1).await.unwrap();\ntx.send(2).await.unwrap();\ntx.send(3).await.unwrap();\nrx.close();\n// What does tx.send(4).await return?\n// What do the next four rx.recv() calls return?",
+    "question": "The consumer calls `rx.close()` while three messages are queued. What happens next?",
+    "recall": [
+      {
+        "answer": "`tx.max_capacity() - tx.capacity()`: the bound minus the free slots. Slots taken by `reserve()` count as occupied too.",
+        "code": "let (tx, _rx) = mpsc::channel::<u8>(4);\ntx.try_send(1).unwrap();\nassert_eq!(tx.max_capacity() - tx.capacity(), 1);",
+        "question": "How do you compute how many messages are queued from a `Sender` alone?"
+      },
+      {
+        "answer": "`close()` refuses new sends but keeps buffered messages receivable, so a consumer can drain them. Dropping the receiver drops the buffered messages with it: they were accepted and are now lost.",
+        "question": "What is the difference between closing the `Receiver` and dropping it while messages are buffered?"
+      }
+    ],
+    "rule": "A message is accepted when `send` returns `Ok`; closing the receiver refuses new messages but keeps every accepted one receivable.",
+    "success": "Run shows the queue reaching 3, a `Full` refusal, the drained `[2, 3, 4]`, a refused 5, and `tokio-bounded-channel: ok`.",
+    "summary": "A bounded `mpsc` queue caps how much work can pile up, and `close` lets a consumer stop admission without losing what was already accepted.",
+    "task": "Implement `queued` (occupied slots from `max_capacity` and `capacity`) and `close_and_drain` (close, then receive until `None`). Run until it prints `tokio-bounded-channel: ok`, then run `cargo test`."
+  },
+  "contentDigest": "ff76cd6a488c83959a8a17633782aae0999393c25499f62bb4369541b62199ca"
+}

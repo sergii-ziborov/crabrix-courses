@@ -1,0 +1,79 @@
+{
+  "concept": "Completion order, cancellation, detached tasks and panics",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Builder::new_current_thread, block_on, and when a spawned task runs",
+        "direction": "previous",
+        "title": "The Runtime You Build Yourself"
+      },
+      {
+        "concept": "mpsc::channel(capacity), try_send, capacity and Receiver::close",
+        "direction": "next",
+        "title": "A Bounded Queue and What Closing Means"
+      }
+    ],
+    "correction": "A `JoinHandle` only observes a task. Dropping it detaches the task, which keeps running; `abort()` or dropping an owning `JoinSet` cancels it.",
+    "misconception": "Dropping a `JoinHandle` cancels its task, the way dropping a future cancels the future.",
+    "traceSteps": [
+      {
+        "detail": "Jobs 0 to 3 need 3, 0, 2 and 1 extra turns; the pending fifth task is aborted before its first poll.",
+        "title": "Spawn four jobs"
+      },
+      {
+        "detail": "Job 1 finishes on its first poll; the others yield. The aborted task is dropped instead of polled, and `join_next` reports it as cancelled.",
+        "title": "First round"
+      },
+      {
+        "detail": "Job 3 finishes next, then job 2, then job 0, so `join_next` yields 1, 3, 2, 0.",
+        "title": "Later rounds"
+      },
+      {
+        "detail": "`join_next` returns `None`, `drain` returns `([1, 3, 2, 0], 1)` and main prints the success line.",
+        "title": "Empty set"
+      }
+    ],
+    "transferChallenge": "Give job 0 zero extra turns and job 1 three, predict the new completion order, and run. Then replace `stuck.abort()` with nothing and explain why `drain` would never return."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-task-handles",
+  "illustration": {
+    "alt": "Diagram for Own Every Task: JoinHandle and JoinSet: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "One awaited `JoinHandle`, then a `JoinSet` drained with `join_next`: three values arrive and one aborted task reports a cancellation.",
+    "path": "media/tokio-task-handles.png"
+  },
+  "minutes": 20,
+  "order": 1,
+  "parentID": "tokio-runtime-tasks",
+  "title": "Own Every Task: JoinHandle and JoinSet",
+  "writing": {
+    "answers": [
+      "It keeps running detached; its value and any error are discarded",
+      "It is cancelled at its next `.await`",
+      "The runtime waits for it before `block_on` returns",
+      "Nothing can happen: dropping a `JoinHandle` does not compile"
+    ],
+    "correctAnswer": 0,
+    "exampleCaption": "One awaited `JoinHandle`, then a `JoinSet` drained with `join_next`: three values arrive and one aborted task reports a cancellation.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::task::JoinSet;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let handle = tokio::spawn(async { 2 + 2 });\n        assert_eq!(handle.await.unwrap(), 4);\n\n        let mut set = JoinSet::new();\n        for n in 1..=3u32 {\n            set.spawn(async move { n * 10 });\n        }\n        let forever = set.spawn(std::future::pending::<u32>());\n        forever.abort();\n        let (mut sum, mut cancelled) = (0, 0);\n        while let Some(result) = set.join_next().await {\n            match result {\n                Ok(value) => sum += value,\n                Err(e) if e.is_cancelled() => cancelled += 1,\n                Err(e) => panic!(\"task failed: {e}\"),\n            }\n        }\n        println!(\"sum {sum}, cancelled {cancelled}\");\n    });\n}\n",
+    "explanation": "`tokio::spawn` returns a `JoinHandle<T>`. It is a future whose output is `Result<T, JoinError>`: `Ok` with the task's value, or an error when the task was cancelled or (on a desktop) panicked. Dropping a `JoinHandle` does not cancel anything. The task is detached and keeps running, and its value and any error are discarded. That is how tasks leak: work nobody waits for, and failures nobody sees. Call `handle.abort()` when you want the task gone.\n\nA `JoinSet<T>` owns a group of tasks. `set.spawn(future)` returns an `AbortHandle` for that task, and `set.join_next().await` returns the next result in completion order (not spawn order), or `None` once the set is empty. Dropping the set aborts every task still in it, `abort_all()` does the same while keeping the set, and `shutdown().await` aborts and then waits for all of them. Use a `JoinSet` when the lifetime of some tasks should be bounded by an owner: the final lab keeps the worker's in-flight jobs in one.\n\nCancellation is cooperative. `abort()` marks the task, and the task is dropped the next time it would be polled: at its current `.await`, or before its first poll if it never started. Code between two awaits is never interrupted. The `JoinError` then answers `is_cancelled()`. Aborting a task that already finished has no effect, and its result is still `Ok`.\n\nPanics differ between a desktop and the device. With the default `panic=unwind`, Tokio catches a panic inside a task: its handle yields an error whose `is_panic()` is true, and `into_panic()` hands you the payload to resume or log. The device profile compiles with `panic=abort`, so any panic in any task ends the whole program at once and no `JoinError` is ever produced. On the device, return `Result` from tasks for failures you expect, and treat a panic as a bug.\n\nThe lab spawns four jobs that need 3, 0, 2 and 1 extra scheduler turns, plus a fifth task that would wait forever and is aborted at once. The scheduler polls ready tasks in turn, so the job needing no extra turn finishes first and the one needing three finishes last. Implement `drain`: loop on `join_next`, push each `Ok` value in arrival order, count cancelled tasks, and re-raise any other error. The expected completion order is `[1, 3, 2, 0]` with one cancellation.\n\nTerminal practice: `cargo test -- --list` lists the four unit tests without running them, and `cargo test dropping` runs only the two tests that show what dropping a handle and dropping a set do. Read those two tests: they are the shortest proof of the difference between detaching and aborting.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-task-handles: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "A `JoinHandle` observes a task, it does not own it. Dropping it detaches the task; use `abort()` to cancel, or put the task in a `JoinSet` whose drop aborts it.",
+    "practiceCode": "let handle = tokio::spawn(async {\n    expensive_report().await\n});\ndrop(handle);\n// Is the report still produced?\n// Who sees its error if it fails?",
+    "question": "You `drop` a `JoinHandle` without awaiting it. What happens to its task?",
+    "recall": [
+      {
+        "answer": "In completion order: whichever task finishes first comes first, regardless of spawn order. When no tasks are left it returns `None`, which ends a `while let Some(result)` loop.",
+        "question": "In what order does `JoinSet::join_next` return results, and what does it return when the set is empty?"
+      },
+      {
+        "answer": "The device compiles with `panic=abort`: a panic ends the whole program immediately, so nothing is caught. Only a desktop build with `panic=unwind` yields a `JoinError` whose `is_panic()` is true. On the device, return `Result` for expected failures.",
+        "question": "Why can't the device profile turn a panicking task into a `JoinError`?"
+      }
+    ],
+    "rule": "Await or own every task you spawn: a dropped `JoinHandle` detaches the task, and a dropped `JoinSet` aborts its tasks.",
+    "success": "Run prints `completion order: [1, 3, 2, 0], cancelled: 1` and `tokio-task-handles: ok`; all four unit tests pass.",
+    "summary": "Every spawned task needs an owner that collects its result or its error; `JoinSet` is that owner for a group.",
+    "task": "Implement `drain` in the project: loop on `join_next`, collect `Ok` values in arrival order, count `JoinError`s that are cancellations, and re-raise anything else. Run until it prints `tokio-task-handles: ok`, then run `cargo test`."
+  },
+  "contentDigest": "8e86b4d5df064d9fa3c1aaa8d4c2ded085b3443a110c355ad76404dce10481f0"
+}

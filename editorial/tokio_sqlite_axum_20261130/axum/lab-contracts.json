@@ -1,0 +1,88 @@
+{
+  "std": [
+    {
+      "id": "axum-route-matching",
+      "profile": "std-v1",
+      "reference": "fn rank(segment: &str) -> u8 {\n    if segment.starts_with(\"{*\") {\n        0\n    } else if segment.starts_with('{') {\n        1\n    } else {\n        2\n    }\n}\n\nfn captures(pattern: &str, path: &str) -> Option<Vec<(String, String)>> {\n    let pattern: Vec<&str> = pattern.split('/').collect();\n    let path: Vec<&str> = path.split('/').collect();\n    let mut found = Vec::new();\n    for (index, segment) in pattern.iter().enumerate() {\n        if let Some(name) = segment.strip_prefix(\"{*\").and_then(|s| s.strip_suffix('}')) {\n            let rest = path.get(index..)?.join(\"/\");\n            if rest.is_empty() {\n                return None;\n            }\n            found.push((name.to_owned(), rest));\n            return Some(found);\n        }\n        let value = *path.get(index)?;\n        if let Some(name) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {\n            if value.is_empty() {\n                return None;\n            }\n            found.push((name.to_owned(), value.to_owned()));\n        } else if *segment != value {\n            return None;\n        }\n    }\n    (pattern.len() == path.len()).then_some(found)\n}\n\npub fn resolve(routes: &[(&str, &str)], method: &str, path: &str) -> (u16, Vec<(String, String)>) {\n    let path = path.split('?').next().unwrap_or(\"\");\n    let best = routes\n        .iter()\n        .filter_map(|(_, pattern)| captures(pattern, path).map(|found| (*pattern, found)))\n        .max_by_key(|(pattern, _)| pattern.split('/').map(rank).collect::<Vec<_>>());\n    let Some((pattern, found)) = best else {\n        return (404, Vec::new());\n    };\n    let allowed = routes\n        .iter()\n        .any(|(m, p)| *p == pattern && (*m == method || (method == \"HEAD\" && *m == \"GET\")));\n    if allowed {\n        (200, found)\n    } else {\n        (405, Vec::new())\n    }\n}\n",
+      "starter": "pub fn resolve(routes: &[(&str, &str)], method: &str, path: &str) -> (u16, Vec<(String, String)>) {\n    todo!(\"implement the contract\")\n}\n",
+      "mutant": "fn captures(pattern: &str, path: &str) -> Option<Vec<(String, String)>> {\n    let pattern: Vec<&str> = pattern.split('/').collect();\n    let path: Vec<&str> = path.split('/').collect();\n    let mut found = Vec::new();\n    for (index, segment) in pattern.iter().enumerate() {\n        if let Some(name) = segment.strip_prefix(\"{*\").and_then(|s| s.strip_suffix('}')) {\n            let rest = path.get(index..)?.join(\"/\");\n            if rest.is_empty() {\n                return None;\n            }\n            found.push((name.to_owned(), rest));\n            return Some(found);\n        }\n        let value = *path.get(index)?;\n        if let Some(name) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {\n            if value.is_empty() {\n                return None;\n            }\n            found.push((name.to_owned(), value.to_owned()));\n        } else if *segment != value {\n            return None;\n        }\n    }\n    (pattern.len() == path.len()).then_some(found)\n}\n\npub fn resolve(routes: &[(&str, &str)], method: &str, path: &str) -> (u16, Vec<(String, String)>) {\n    let path = path.split('?').next().unwrap_or(\"\");\n    let best = routes\n        .iter()\n        .find_map(|(_, pattern)| captures(pattern, path).map(|found| (*pattern, found)));\n    let Some((pattern, found)) = best else {\n        return (404, Vec::new());\n    };\n    let allowed = routes\n        .iter()\n        .any(|(m, p)| *p == pattern && (*m == method || (method == \"HEAD\" && *m == \"GET\")));\n    if allowed {\n        (200, found)\n    } else {\n        (405, Vec::new())\n    }\n}\n",
+      "harness": "mod solution;\nconst ROUTES: [(&str, &str); 7] = [(\"GET\", \"/tasks\"), (\"POST\", \"/tasks\"), (\"GET\", \"/tasks/{id}\"), (\"DELETE\", \"/tasks/{id}\"), (\"GET\", \"/tasks/new\"), (\"GET\", \"/users/{user}/tasks/{id}\"), (\"GET\", \"/files/{*path}\")];\nfn caps(pairs: &[(&str, &str)]) -> Vec<(String, String)> {\n    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()\n}\nfn main() {\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks/42\"), (200, caps(&[(\"id\", \"42\")])), \"case 1\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks?limit=5\"), (200, caps(&[])), \"case 2\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks/new\"), (200, caps(&[])), \"case 3\");\nassert_eq!(solution::resolve(&ROUTES, \"POST\", \"/tasks/new\"), (405, caps(&[])), \"case 4\");\nassert_eq!(solution::resolve(&ROUTES, \"PUT\", \"/tasks/42\"), (405, caps(&[])), \"case 5\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/tasks/\"), (404, caps(&[])), \"case 6\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/users/ann/tasks/7\"), (200, caps(&[(\"user\", \"ann\"), (\"id\", \"7\")])), \"case 7\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/files/docs/a.txt\"), (200, caps(&[(\"path\", \"docs/a.txt\")])), \"case 8\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/files/\"), (404, caps(&[])), \"case 9\");\nassert_eq!(solution::resolve(&ROUTES, \"HEAD\", \"/tasks/9\"), (200, caps(&[(\"id\", \"9\")])), \"case 10\");\nassert_eq!(solution::resolve(&ROUTES, \"GET\", \"/Tasks\"), (404, caps(&[])), \"case 11\");\nassert_eq!(solution::resolve(&[], \"GET\", \"/\"), (404, caps(&[])), \"case 12\");\nprintln!(\"PASS axum-route-matching\");\n}\n",
+      "reading": "/// Matches one pattern such as \"/tasks/{id}\" against a path.\n/// Literal segments must be equal; a {name} segment captures one\n/// non-empty segment. Returns the captures in order.\nfn capture(pattern: &str, path: &str) -> Option<Vec<(String, String)>> {\n    let pattern: Vec<&str> = pattern.split('/').collect();\n    let path: Vec<&str> = path.split('/').collect();\n    if pattern.len() != path.len() {\n        return None;\n    }\n    let mut found = Vec::new();\n    for (want, got) in pattern.iter().zip(&path) {\n        match want.strip_prefix('{').and_then(|w| w.strip_suffix('}')) {\n            Some(name) if !got.is_empty() => found.push((name.to_owned(), got.to_string())),\n            Some(_) => return None,\n            None if want == got => {}\n            None => return None,\n        }\n    }\n    Some(found)\n}\n\nfn main() {\n    let id = vec![(\"id\".to_owned(), \"42\".to_owned())];\n    assert_eq!(capture(\"/tasks/{id}\", \"/tasks/42\"), Some(id));\n    assert_eq!(capture(\"/tasks/{id}\", \"/tasks/\"), None);\n    assert_eq!(capture(\"/tasks/{id}\", \"/tasks/42/notes\"), None);\n    assert_eq!(capture(\"/tasks\", \"/tasks\"), Some(Vec::new()));\n    println!(\"single-pattern capture works\");\n}\n",
+      "expectedOutput": "PASS axum-route-matching\n"
+    }
+  ],
+  "cargo": [
+    {
+      "id": "axum-router-oneshot",
+      "successLine": "axum-router-oneshot: all checks passed",
+      "starterSHA256": "7235d20ff5b44bc339ec699513d5e261406e8501a7d7cbea78016f8ab9e0cc98",
+      "referenceSHA256": "8970190bc90aa4df5b6982ef8e95820defe5257e3ac7e46985306b800717b35b",
+      "wrongSHA256": "fbc053a448bfc8cc124ad25db0f4b09af198e5b36204bc913e87dac101a55cd1",
+      "exampleSHA256": "e1e9f544ec404d2a4577d01c6ea16ed64e69c6cd840006e0e9fd4629193482c2"
+    },
+    {
+      "id": "axum-methods-fallback",
+      "successLine": "axum-methods-fallback: all checks passed",
+      "starterSHA256": "08abd7663c4c11ad6d165274610cab6e4d09fe9dbe5e4de85d0f36e110738b0e",
+      "referenceSHA256": "a5fb3a9cb008d987fe9df465a188a83c937b3a5b77524a8ac67c08d86a614b82",
+      "wrongSHA256": "e4e61f1902f2fa26728c3279587ef80d1b2a4e0ea79e5ec8d43305a59b9ba1ff",
+      "exampleSHA256": "fcd0e27f1d5b3d8562b9e6073de21c8c51b89f0a9703173dbc2bddafa55c296a"
+    },
+    {
+      "id": "axum-path-extractor",
+      "successLine": "axum-path-extractor: all checks passed",
+      "starterSHA256": "8039a427565ac504ddba2b21a4b43fbb342c902e692b33940d6afabf09813c1a",
+      "referenceSHA256": "ce1e76feaa4a7028e22d252f2c9f396b10afde9adcd7ba8a058fe688c9e3cbcf",
+      "wrongSHA256": "630693f711d69a6331f0a2ce26694b6c58f42053ec0c8da5a97e453e65ff0f97",
+      "exampleSHA256": "7ba8a3600b754f74cdd309354fcf3500f86143f74464ae8dd2c31fe40698284d"
+    },
+    {
+      "id": "axum-shared-state",
+      "successLine": "axum-shared-state: all checks passed",
+      "starterSHA256": "e516567c14d88d3ce798bc6c665f9f6c1daa578d90cba6bea348c6b5beab7e49",
+      "referenceSHA256": "e7a11a04df55cbb4ad4b17ccdc5802d1c8a192179c8b3196e5ded7e7ac0ff6ad",
+      "wrongSHA256": "b0031c331d0f00ca409bae95a96c135ff6efb015ef38f2c2c9af8dacf7569e92",
+      "exampleSHA256": "3894ce82fe194ff9dac81bcd0dc38e5c049095b877f174eb23bae4eadfc2c292"
+    },
+    {
+      "id": "axum-into-response",
+      "successLine": "axum-into-response: all checks passed",
+      "starterSHA256": "9fba06d2d60e026cdf37c31246a65d2b5cc105aa9b394143d9b64ae99f7789bc",
+      "referenceSHA256": "f30df36c6e28ca3ba05698731a17845c60d931c5a9f9ffd7847d2eca948e87f5",
+      "wrongSHA256": "16c1306d9f4fed43d9d994f0f866aad3072c29999bc560503a75aa987e9a1b50",
+      "exampleSHA256": "6a40fdaea8a6c2dd61741f77930db4a4194c108ba405a10e7139c948fe7e4da7"
+    },
+    {
+      "id": "axum-error-type",
+      "successLine": "axum-error-type: all checks passed",
+      "starterSHA256": "f5d768c3e19e8950d666bc5d2c3ef96532f499db2c81306915d938e4e4cce9c6",
+      "referenceSHA256": "7a73a252ac0d496718cb0ac127b6cf7db80f151f2053292712596083c4404e7e",
+      "wrongSHA256": "7686a544a750ce3de9c4a7d55065259e5d8fe958373c4ffca4bb39d89e63dbd3",
+      "exampleSHA256": "16b7525124a4a90b5cdcef6d19736e64ded9ba27dd26b1bbc8e136f1b8f71654"
+    },
+    {
+      "id": "axum-task-service",
+      "successLine": "axum-task-service: all checks passed",
+      "starterSHA256": "15957240c01d4b7bbfc9793864c8bdc9ede6b37eaf0484caed3202171fb564f6",
+      "referenceSHA256": "6be113741701e55c3d7b3bb669d1c1c266ec5348c10c5bfb565d304289bcc11f",
+      "wrongSHA256": "ecdb6935b52adac09417fd920bfe2ecb726b49a053c5c3a3f7224a7cd0b771f0",
+      "exampleSHA256": "9e7edb54ed6baa6ff7cb0647a37379dab4e32f3032da0935d87c8efe050b1c17"
+    },
+    {
+      "id": "axum-oneshot-tests",
+      "successLine": "axum-oneshot-tests: all checks passed",
+      "starterSHA256": "7f91c6ea3f479e513547265646a30c1519cf7e0c8949abd70f797b3bc899726a",
+      "referenceSHA256": "dae50cf98aa6c7c78ac0cf7eef5de2985ce595dc42bcd39a611addf1f4adbb2f",
+      "wrongSHA256": "25416defc9b481a809973b986d433da0c39d891c0b7a14ef26df34a20621d816",
+      "exampleSHA256": "36883ef3065fdeb2a74c8131302de6ed4d13154725e72f170f9a2d2fce62fee3"
+    },
+    {
+      "id": "axum-middleware",
+      "successLine": "axum-middleware: all checks passed",
+      "starterSHA256": "56165df14addf7510ecd8699ca9be539d827e2492b91c9afc67c345d3c62214c",
+      "referenceSHA256": "9bafd7c72605497b6285dc6dcf4adde3a2649154ae5d264a9353b796250b3f7e",
+      "wrongSHA256": "39b64711da2c52c5d520882b7c5741dd956f13b4db7cab12ec8d8a6343bb80e6",
+      "exampleSHA256": "a03496ade78cc6fe5587081093617b4fca8285eddd3e85e3c26404d81bafcb53"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "concept": "acquire_owned before spawn, permits as RAII guards, close as an admission stop",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Counting Full results, peak occupancy and printed wait events",
+        "direction": "previous",
+        "title": "Where the Producer Waits"
+      },
+      {
+        "concept": "watch::channel, changed and borrow_and_update, a select written with poll_fn, close then drain",
+        "direction": "next",
+        "title": "Stop Signals with watch"
+      }
+    ],
+    "correction": "A semaphore bounds only what happens while a permit is held. Acquire before spawning, and hold the permit for the whole protected work.",
+    "misconception": "A semaphore anywhere in the task bounds the whole pipeline.",
+    "traceSteps": [
+      {
+        "detail": "Items 1 and 2 take both permits and are spawned; the gauge reaches 2.",
+        "title": "Acquire"
+      },
+      {
+        "detail": "Acquiring for item 3 returns `Pending`, so the loop parks and the two jobs run.",
+        "title": "Wait"
+      },
+      {
+        "detail": "A finished job drops its permit; the loop wakes and spawns the next item.",
+        "title": "Release"
+      },
+      {
+        "detail": "After the loop, `join_next` collects all six results and both permits are free again.",
+        "title": "Drain"
+      }
+    ],
+    "transferChallenge": "Make `process_all` close the semaphore after the third item and predict the results, the peak and the number of free permits at the end. Then explain how a closed semaphore differs from a closed channel as a stop signal."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-semaphore-concurrency",
+  "illustration": {
+    "alt": "Diagram for Limit Work in Flight with a Semaphore: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The loop waits for one of two permits before each spawn, so at most two jobs exist at once; all permits return when the jobs end.",
+    "path": "media/tokio-semaphore-concurrency.png"
+  },
+  "minutes": 20,
+  "order": 2,
+  "parentID": "tokio-queues-limits",
+  "title": "Limit Work in Flight with a Semaphore",
+  "writing": {
+    "answers": [
+      "Both memory and concurrency",
+      "Nothing; semaphores only work across threads",
+      "Only memory",
+      "Only how many tasks run the protected part at once; all 10,000 tasks still exist and wait"
+    ],
+    "correctAnswer": 3,
+    "exampleCaption": "The loop waits for one of two permits before each spawn, so at most two jobs exist at once; all permits return when the jobs end.",
+    "exampleCode": "use std::sync::Arc;\nuse tokio::runtime::Builder;\nuse tokio::sync::Semaphore;\nuse tokio::task::JoinSet;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let limit = Arc::new(Semaphore::new(2));\n        let mut jobs = JoinSet::new();\n        for n in 1..=5u32 {\n            // Wait for a free permit BEFORE the task exists.\n            let permit = limit.clone().acquire_owned().await.unwrap();\n            jobs.spawn(async move {\n                let _permit = permit; // returned when the job ends\n                tokio::task::yield_now().await;\n                n * n\n            });\n        }\n        let mut total = 0;\n        while let Some(result) = jobs.join_next().await {\n            total += result.unwrap();\n        }\n        let free = limit.available_permits();\n        println!(\"total {total}, permits back: {free}\");\n    });\n}\n",
+    "explanation": "A bounded queue limits how many messages can wait. A semaphore limits how many jobs run at the same time. They protect different resources: queue memory on one side; database connections, open files or expensive steps on the other. `Semaphore::new(n)` holds `n` permits. `acquire().await` waits for a free permit and returns a guard that gives it back when dropped. `acquire_owned()`, called on an `Arc<Semaphore>`, returns an `OwnedSemaphorePermit` with no borrowed lifetime, so it can move into a spawned task.\n\nWhere you acquire matters more than anything else. If you spawn first and acquire inside each task, only `n` jobs run at once, but all the tasks exist and wait: the semaphore limited the work, not the memory. Acquiring in the loop, before `spawn`, makes the loop itself wait. That is backpressure again: it flows from the busy jobs to the loop, and from the loop to whatever feeds it. In the final lab the worker waits for a permit before it receives the next message, so the bounded queue fills and the producer waits. That chain is what keeps the whole pipeline bounded.\n\nA permit is a guard. Hold it for the entire protected operation: dropping it early (for example `drop(permit)` as the first line of the task) lets another job start while this one is still working, and the limit is gone. Because the permit is returned on drop, early returns and errors release it automatically. `forget()` removes a permit for good and `add_permits` adds capacity.\n\nTokio's semaphore is fair: waiters are served first in, first out. A large `acquire_many` at the head of the line holds back smaller requests behind it, and a cancelled `acquire` loses its place in the line. `close()` makes every pending and future acquire return `AcquireError`, while permits already handed out stay valid. That makes `close` a clean admission stop: the lab's `process_all` stops submitting as soon as an acquire fails.\n\nIn the lab, `spawn_job` takes an `OwnedSemaphorePermit` as a parameter, so the type system forces you to acquire before a task exists. Implement `process_all`: for each item, `limit.clone().acquire_owned().await`, stop on `Err`, call `spawn_job`, then drain the set and sort the results. The assertions require the six squares, a peak of exactly 2 live jobs (so they really overlap), and both permits back afterwards.\n\nTerminal practice: `cargo test one_permit` runs the test with a single permit, where the peak must be 1; `cargo test closed` runs the admission-stop test. Change `Semaphore::new(2)` in `main` to 3 and run to see which assertion fails and why, then change it back.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-semaphore-concurrency: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "The limit applies where the permit is acquired. Acquire before spawning to bound the number of tasks too, so the producer waits instead of creating waiting tasks.",
+    "practiceCode": "let limit = Arc::new(Semaphore::new(4));\nfor job in jobs {           // 10_000 jobs\n    let limit = limit.clone();\n    tokio::spawn(async move {\n        let _permit = limit.acquire().await.unwrap();\n        run(job).await;\n    });\n}",
+    "question": "Each of 10,000 tasks is spawned first and then acquires a permit from `Semaphore::new(4)` inside its body. What is bounded?",
+    "recall": [
+      {
+        "answer": "It forces the caller to hold a permit before the task exists, so at most `n` tasks ever exist and the submitting loop waits when all permits are taken. Acquiring inside the task would bound running work but not the number of waiting tasks.",
+        "question": "Why does the lab's `spawn_job` take an `OwnedSemaphorePermit` parameter instead of acquiring inside the task?"
+      },
+      {
+        "answer": "Every pending and future `acquire` returns `AcquireError`, so submission stops. Permits already held stay valid until they are dropped, so running jobs finish normally.",
+        "question": "What does `Semaphore::close()` do to pending acquires and to permits already handed out?"
+      }
+    ],
+    "rule": "Acquire an owned permit before spawning and move it into the task; the permit must cover the whole protected work.",
+    "success": "Run prints the six squares, `peak alive 2` and `tokio-semaphore-concurrency: ok`; the one-permit and closed-semaphore tests pass.",
+    "summary": "A bounded queue limits waiting messages; a semaphore limits how many jobs run at once. Acquire the permit before the task exists.",
+    "task": "Implement `process_all`: acquire an owned permit before each `spawn_job`, stop when acquiring fails, then drain the `JoinSet` and return the sorted results. Run until it prints `tokio-semaphore-concurrency: ok`, then run `cargo test`."
+  },
+  "contentDigest": "4ff3005f70738e144fef9b4c7f82e43053d00505171aebe43990476da7ac486e"
+}

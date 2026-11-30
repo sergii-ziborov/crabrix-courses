@@ -1,0 +1,82 @@
+{
+  "id": "sqlite-migration-runner",
+  "parentID": "sqlite-migrations",
+  "order": 0,
+  "title": "Version Your Schema",
+  "concept": "A `schema_migrations` table, ordered scripts, and what ALTER TABLE can and cannot do",
+  "minutes": 25,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "An app ships its schema as numbered migrations, records each applied version in a `schema_migrations` table and, on start, runs exactly the missing ones, each in its own transaction.",
+    "rule": "Migrations are append-only: never edit one that has shipped. Each runs in one transaction that also records its version, and the app refuses a database whose version is newer than it knows.",
+    "explanation": "Version 1 of your app created `notes`. Version 2 needs a `pinned` column, version 3 an index. Users update from any older version, sometimes skipping several, and their data must survive every step. The standard answer is a list of numbered migrations and a table that records which ones ran: `CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`.\n\nMany SQLite apps keep the version in `PRAGMA user_version`. The Crabrix host denies every PRAGMA, so use the table; it also records when each step ran, which helps when you look at a user's database. On start the runner reads `SELECT version FROM schema_migrations ORDER BY version`, checks that the list is a prefix of the versions it knows, and runs the rest in order. A version it does not know means a newer build wrote the database: stop and tell the user instead of guessing.\n\nEach migration is one call: `BEGIN IMMEDIATE`, the `INSERT INTO schema_migrations` row, the schema change, `COMMIT`. Because the version row and the change commit together, the database never claims a version it does not have. Because `version` is the primary key, a second app instance that read the old version a moment too early fails on the duplicate version, and its whole transaction rolls back.\n\nSQLite's `ALTER TABLE` is deliberately small: it renames a table, renames a column, adds a column and drops a column. An added `NOT NULL` column needs a default: `ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0` fills existing rows with 0. Through the Crabrix host, `ADD COLUMN` with a `CHECK` fails with `not authorized`, because SQLite verifies the new constraint with an internal `pragma_quick_check` and the host denies PRAGMA. Everything else, such as making a column NOT NULL, adding a CHECK or changing a type, needs a table rebuild, the subject of the next lesson.\n\nTreat shipped migrations as immutable. If migration 2 had a mistake, write migration 3 to correct it; editing 2 changes nothing on devices where it already ran and makes fresh installs differ from upgraded ones. Keep the migrations as `.sql` files in the project (`migrations/001.sql`, `migrations/002.sql`, …) so the terminal can run them, and keep the SQL your Rust code sends identical to those files.\n\nTerminal practice: Create `schema_migrations`, then apply `migrations/001.sql` and `migrations/002.sql` with `.read`, each file starting with `BEGIN IMMEDIATE;`, inserting its own version and ending with `COMMIT;`. Run `002.sql` a second time and read the error, then confirm with `SELECT * FROM schema_migrations` and `SELECT sql FROM sqlite_schema WHERE name = 'notes'` that nothing changed.",
+    "exampleCode": "// Each migration is (version, SQL body). The list only ever grows at the end.\nconst MIGRATIONS: &[(i64, &str)] = &[\n    (1, \"CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT);\"),\n    (2, \"ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;\"),\n    (3, \"CREATE INDEX notes_by_pinned ON notes (pinned, id);\"),\n];\n\n// `applied` comes from: SELECT version FROM schema_migrations ORDER BY version\nfn pending(applied: &[i64]) -> Result<Vec<(i64, &'static str)>, String> {\n    for (position, version) in applied.iter().enumerate() {\n        match MIGRATIONS.get(position) {\n            Some((known, _)) if known == version => {}\n            Some(_) => return Err(format!(\"unexpected version {version}\")),\n            None => return Err(format!(\"database version {version} is newer than this app\")),\n        }\n    }\n    Ok(MIGRATIONS[applied.len()..].to_vec())\n}\n\nfn script(version: i64, body: &str) -> String {\n    format!(\n        \"BEGIN IMMEDIATE;\\nINSERT INTO schema_migrations (version, applied_at) \\\n         VALUES ({version}, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));\\n{body}\\nCOMMIT;\"\n    )\n}\n\nfn main() {\n    for applied in [&[][..], &[1, 2][..], &[1, 2, 3][..], &[1, 2, 3, 4][..]] {\n        match pending(applied) {\n            Ok(list) => {\n                let versions: Vec<i64> = list.iter().map(|(v, _)| *v).collect();\n                println!(\"applied {applied:?} -> run {versions:?}\");\n            }\n            Err(error) => println!(\"applied {applied:?} -> refuse: {error}\"),\n        }\n    }\n    println!(\"{}\", script(3, MIGRATIONS[2].1));\n}\n",
+    "exampleCaption": "The runner computes the pending migrations from the applied versions, refuses a database from a newer build, and wraps each body with its version row in one transaction.",
+    "practiceCode": "// Add migration 4: a `color` column for notes, defaulting to 'none'.\nconst MIGRATIONS: &[(i64, &str)] = &[\n    (1, \"CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT);\"),\n    (2, \"ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;\"),\n    (3, \"CREATE INDEX notes_by_pinned ON notes (pinned, id);\"),\n];\n\nfn main() {\n    let latest = MIGRATIONS.last().map_or(0, |(version, _)| *version);\n    println!(\"this build knows schema version {latest}\");\n    for (version, body) in MIGRATIONS {\n        println!(\"{version:03}: {body}\");\n    }\n}\n",
+    "task": "Add migration 4 to `practiceCode` (`color TEXT NOT NULL DEFAULT 'none'`), save each migration as `migrations/00N.sql` with its transaction and version row, and apply them one by one to a fresh `notes.db` in the terminal. Then apply all four to a second database and compare `sqlite_schema` of both.",
+    "success": "Both databases end at version 4 with identical `CREATE TABLE notes` text, and re-running any file fails with `UNIQUE constraint failed: schema_migrations.version` without changing a row.",
+    "question": "Migration 2 shipped with a wrong default value. What is the right fix?",
+    "answers": [
+      "Write migration 3 that corrects it",
+      "Edit migration 2 in place, because its version number stays the same",
+      "Delete the `schema_migrations` row for version 2 on every device",
+      "Ask every user to reinstall the app"
+    ],
+    "correctAnswer": 0,
+    "feedback": "Devices that already ran migration 2 will never run it again, so an edit only changes fresh installs. A new migration reaches every database the same way.",
+    "recall": [
+      {
+        "question": "Why is `version INTEGER PRIMARY KEY` in `schema_migrations` more than bookkeeping?",
+        "answer": "It makes applying the same version twice impossible. A second app instance that runs migration 2 late fails on the duplicate version inside its transaction, so its schema change rolls back with it."
+      },
+      {
+        "question": "Which of these work as written through the Crabrix host?",
+        "code": "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;\nALTER TABLE notes ADD COLUMN color TEXT CHECK (color IN ('red', 'blue'));\nALTER TABLE notes RENAME COLUMN body TO content;\nALTER TABLE notes ALTER COLUMN title SET NOT NULL;",
+        "answer": "The first and the third. The CHECK column fails with `not authorized`, because SQLite validates it with an internal PRAGMA that the host denies, and SQLite has no `ALTER COLUMN`. Both need a table rebuild."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“The schema version belongs in `PRAGMA user_version`, and a migration is just the new CREATE TABLE.”",
+    "correction": "On the Crabrix host PRAGMA is denied, so versions live in a table. A migration is the step from one version to the next, run in one transaction together with its version row.",
+    "traceSteps": [
+      {
+        "title": "Read the version",
+        "detail": "`SELECT version FROM schema_migrations ORDER BY version` returns `[1, 2]`."
+      },
+      {
+        "title": "Compute the plan",
+        "detail": "`[1, 2]` is a prefix of the known list, so only migration 3 is pending; `[1, 2, 3, 4]` would be refused."
+      },
+      {
+        "title": "Apply atomically",
+        "detail": "Migration 3 runs between `BEGIN IMMEDIATE` and `COMMIT` together with its `schema_migrations` row."
+      }
+    ],
+    "transferChallenge": "Make the runner handle a fresh install: when `schema_migrations` does not exist yet, create it and apply every migration. Write the `sqlite_schema` query that tells a fresh database from an existing one.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Insert or Update with ON CONFLICT",
+        "concept": "Upsert in one statement, with a guard"
+      },
+      {
+        "direction": "next",
+        "title": "Migrate v1 to v2 Without Losing Rows",
+        "concept": "Table rebuild in one transaction"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "ALTER TABLE",
+      "url": "https://www.sqlite.org/lang_altertable.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-migration-runner.png",
+    "alt": "Diagram for Version Your Schema: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The runner computes the pending migrations from the applied versions, refuses a database from a newer build, and wraps each body with its version row in one transaction."
+  },
+  "contentDigest": "c94c7e1fad219dc9b2c35de6d0fa1f86cf19bcafe726baf10c2d80c0f446f404"
+}

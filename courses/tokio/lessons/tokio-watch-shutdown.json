@@ -1,0 +1,79 @@
+{
+  "concept": "watch::channel, changed and borrow_and_update, a select written with poll_fn, close then drain",
+  "depth": {
+    "connections": [
+      {
+        "concept": "acquire_owned before spawn, permits as RAII guards, close as an admission stop",
+        "direction": "previous",
+        "title": "Limit Work in Flight with a Semaphore"
+      },
+      {
+        "concept": "Cancel-safe primitives, unsafe compositions, and state kept outside the future",
+        "direction": "next",
+        "title": "What a Dropped Future Loses"
+      }
+    ],
+    "correction": "Queued messages were accepted: their senders got `Ok`. Close the receiver to refuse new ones, then drain the queue before returning.",
+    "misconception": "On a stop signal the worker can return at once; whatever is still queued does not matter.",
+    "traceSteps": [
+      {
+        "detail": "Main sends 1 to 6 into a queue of 8; every `send` returns `Ok`, so all six are accepted.",
+        "title": "Accept"
+      },
+      {
+        "detail": "Main sends `true` on the watch channel and yields; the worker wakes.",
+        "title": "Signal"
+      },
+      {
+        "detail": "`next_event` polls the stop branch first and returns `Stop` while six messages are queued.",
+        "title": "Stop first"
+      },
+      {
+        "detail": "`on_stop` closes the queue, drains 1 to 6, and the late `send(99)` returns `Err`.",
+        "title": "Close and drain"
+      }
+    ],
+    "transferChallenge": "Swap the two polls in `next_event` so messages are checked before the stop signal. Predict whether `on_stop` still drains anything in this scenario, and say which order you want when the queue is never empty."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-watch-shutdown",
+  "illustration": {
+    "alt": "Diagram for Stop Signals with watch: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The worker reads the flag, waits in `changed()`, wakes when main sends `true`, and exits after one round.",
+    "path": "media/tokio-watch-shutdown.png"
+  },
+  "minutes": 24,
+  "order": 0,
+  "parentID": "tokio-stopping",
+  "title": "Stop Signals with watch",
+  "writing": {
+    "answers": [
+      "`recv` never returns `None` on a bounded channel",
+      "`close` empties the buffer faster",
+      "A `watch` receiver requires it",
+      "Another sender may stay alive indefinitely; `close` refuses new sends so the drain has an end, while queued messages stay receivable"
+    ],
+    "correctAnswer": 3,
+    "exampleCaption": "The worker reads the flag, waits in `changed()`, wakes when main sends `true`, and exits after one round.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::watch;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (stop, mut stopped) = watch::channel(false);\n        let worker = tokio::spawn(async move {\n            let mut rounds = 0;\n            while !*stopped.borrow_and_update() {\n                rounds += 1;\n                // Wait until the value changes or the sender is gone.\n                if stopped.changed().await.is_err() {\n                    break;\n                }\n            }\n            rounds\n        });\n        tokio::task::yield_now().await;\n        stop.send(true).unwrap();\n        let rounds = worker.await.unwrap();\n        println!(\"worker stopped after {rounds} round(s)\");\n    });\n}\n",
+    "explanation": "A `watch` channel holds one value. `watch::channel(false)` returns a `Sender` and a `Receiver`; receivers can be cloned, and each one remembers which version of the value it has seen. `send(value)` replaces the value and wakes the receivers (it returns `Err` when no receiver is left; `send_replace` sets the value regardless). `changed().await` completes when a version newer than the one this receiver has seen exists, and returns `Err` when the sender has been dropped. `borrow()` reads the value without marking it seen; `borrow_and_update()` reads it and marks it seen. `wait_for(|stop| *stop)` checks the current value first and then waits until the predicate holds.\n\nThat makes `watch` a good fit for shutdown. A stop flag is state, not a stream of events: a receiver that looks late still sees the current value, and skipped intermediate values do not matter. (For a sequence of events where every item counts, use `mpsc`.) A dropped sender is observable too: `changed` returns `Err`, so a supervisor that disappears can be treated as a stop.\n\nThe worker must wait for two things at once: the next message and the stop signal. On a desktop you would write `tokio::select!` with `biased;` and two branches. The device profile has no Tokio macros, so the lab provides `next_event`, written with `std::future::poll_fn`: on every poll it polls the `changed()` future first and then `rx.poll_recv(cx)`, returns the first one that is ready, and drops the other. That is what `select!` does. It is only correct because both futures are cancel-safe, which the next lesson examines.\n\nA graceful stop is a protocol: signal, stop admission, drain, finish in-flight work, report. On `Stop` the worker calls `rx.close()`. From then on a late producer's `send` returns `Err`: refused, and the producer knows it. Everything already in the buffer was accepted, so the worker drains it with `recv` until `None`. Returning straight away instead would drop the receiver with accepted messages inside it. Waiting for every sender to be dropped (without `close`) works only if every producer cooperates; a single sender that lives on (another subsystem, a metrics handle, the late producer in this lab) keeps the worker waiting forever.\n\nThe lab keeps the producer's sender alive on purpose and uses a bounded watchdog, `finished_within`, that gives the worker up to 1,000 scheduler turns. If the worker never finishes, you get an assertion that says what is wrong instead of a program that hangs. The stop branch in `next_event` is polled first, so when the stop arrives the six messages are still queued and `on_stop` must drain them.\n\nImplement `on_stop`: `rx.close()`, then push every remaining message into `done`. The assertions require all six accepted messages and refuse to count the late `99`.\n\nTerminal practice: `cargo test on_stop` runs the test that checks refusal after close. Then delete the `rx.close();` line, `cargo run`, and read the watchdog message; put the line back. `grep -n \"poll_recv\" src/main.rs` finds the hand-written select.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-watch-shutdown: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "`recv` returns `None` only when no sender is left or the channel is closed. Closing makes the end of the drain independent of every producer, and nothing accepted is lost.",
+    "practiceCode": "Event::Stop => {\n    // Version A\n    return done;\n    // Version B\n    // rx.close();\n    // while let Some(m) = rx.recv().await {\n    //     done.push(m);\n    // }\n    // return done;\n}",
+    "question": "Why does the worker call `rx.close()` before draining, instead of simply waiting for `recv` to return `None`?",
+    "recall": [
+      {
+        "answer": "Both read the current value. `borrow_and_update()` also marks that version as seen, so the next `changed().await` waits for a newer one; `borrow()` leaves it unseen, so `changed()` would complete at once.",
+        "question": "What is the difference between `borrow()` and `borrow_and_update()` on a `watch::Receiver`?"
+      },
+      {
+        "answer": "It keeps only the latest value. Skipping intermediate values is harmless for state such as \"stop now\", and late receivers still see it. Jobs are events where every item counts, so they belong in an `mpsc` queue.",
+        "question": "Why is `watch` suitable for a stop flag but not for a stream of jobs?"
+      }
+    ],
+    "rule": "On a stop signal, close the receiver first and then drain it: late sends are refused, accepted messages are still processed.",
+    "success": "Run prints `accepted 6, processed [1, 2, 3, 4, 5, 6]` and `tokio-watch-shutdown: ok`; the late 99 is refused, not lost.",
+    "summary": "A `watch` channel is a natural stop flag; a graceful stop closes the queue and drains it instead of walking away from accepted messages.",
+    "task": "Implement `on_stop` in the project: close the receiver, then drain every remaining message into `done`. Run until it prints `tokio-watch-shutdown: ok`, then run `cargo test`."
+  },
+  "contentDigest": "8b048fb11f31077b4c29b7058b73ef37e458b9873fa05d1b7d643b3a933ef92c"
+}
