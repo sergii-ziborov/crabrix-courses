@@ -1,0 +1,82 @@
+{
+  "id": "sqlite-typed-rows",
+  "parentID": "sqlite-rows-relations",
+  "order": 0,
+  "title": "Read Rows into Rust Types",
+  "concept": "Text cells and NULL become i64, String, Option and bool at one checked boundary",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "The host returns every value as text or `null`; convert each row into a Rust struct in one function that rejects anything that does not fit.",
+    "rule": "Map nullable columns to `Option<T>` and required ones to plain types, parse every number and flag explicitly, and return an error for a wrong column count, a NULL in a required column or a value that does not parse.",
+    "explanation": "A query result from the Crabrix host looks like `{\"columns\": [\"id\", \"title\", \"body\", \"archived\"], \"rows\": [[\"7\", \"Ideas\", null, \"0\"]], \"changes\": 0}`. The host reads every non-NULL value with SQLite's text conversion, so the integer 7 arrives as the text `\"7\"`, a REAL as its decimal text, and NULL as JSON `null`. Once the JSON is decoded, a row is a list of `Option<&str>` cells. Your program's types live on the other side of that boundary, and one function per row type is where the conversion and its errors belong.\n\nNULL and empty are different values. `None` means the column is NULL; `Some(\"\")` means the column holds an empty string. A `body` column declared without `NOT NULL` maps to `Option<String>`, and folding `Some(\"\")` into `None` throws away a difference the database kept. The four letters `NULL` stored as text are also just text.\n\nParse, do not guess. `\"12abc\".parse::<i64>()` fails, and so does `\"9223372036854775808\"`, one past `i64::MAX`, which is right: SQLite's INTEGER is a signed 64-bit number, so `i64` is the matching Rust type and anything outside it points to a bug. A flag stored as `INTEGER CHECK (archived IN (0, 1))` maps to `bool`, but only `\"0\"` and `\"1\"` are valid. `\"2\"`, `\"true\"` or NULL mean the data or the query is not what you think, and the function should say so rather than treat every non-zero value as true.\n\nCheck the shape. A slice pattern makes it explicit: `let [id, title, body, archived] = row else { return Err(…) };` rejects a row with three or five cells. That catches a `SELECT` whose column list changed, for example after a migration, before a value lands in the wrong field.\n\nOn a desktop, rusqlite expresses the same decisions as `row.get::<_, i64>(0)?` and `row.get::<_, Option<String>>(2)?`, and asking for `String` where the value is NULL is an error there too. The boundary is the same; only the decoding is done for you.\n\nTerminal practice: Run `sqlite3 app.db \"SELECT id, title, body FROM notes\"` on a table with a NULL body and an empty body: the NULL prints as `NULL` and the empty string prints as nothing. Then run `sqlite3 app.db \"SELECT typeof(body), quote(body) FROM notes\"` to see what SQLite really stores.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "// One row of: SELECT id, cents, note FROM expenses\n#[derive(Debug, PartialEq)]\nstruct Expense {\n    id: i64,\n    cents: i64,\n    note: Option<String>,\n}\n\n// The host sends every non-NULL value as text and NULL as null (None here).\nfn expense_from_row(row: &[Option<&str>]) -> Result<Expense, String> {\n    let [id, cents, note] = row else {\n        return Err(format!(\"expected 3 columns, got {}\", row.len()));\n    };\n    let id = id.ok_or(\"id is NULL\")?.parse().map_err(|e| format!(\"id: {e}\"))?;\n    let cents = cents.ok_or(\"cents is NULL\")?.parse().map_err(|e| format!(\"cents: {e}\"))?;\n    Ok(Expense { id, cents, note: note.map(str::to_owned) })\n}\n\nfn main() {\n    println!(\"{:?}\", expense_from_row(&[Some(\"1\"), Some(\"450\"), Some(\"coffee\")]));\n    println!(\"{:?}\", expense_from_row(&[Some(\"2\"), Some(\"1200\"), None]));\n    println!(\"{:?}\", expense_from_row(&[Some(\"3\"), Some(\"12.5\"), Some(\"\")]));\n    println!(\"{:?}\", expense_from_row(&[Some(\"4\"), None, None]));\n}\n",
+    "exampleCaption": "One conversion function for a three-column row: NULL becomes `None`, while text that is not an integer and a NULL in a required column become errors.",
+    "practiceCode": "/// One row of `SELECT id, title, body, archived FROM notes`.\n#[derive(Debug, PartialEq)]\npub struct Note {\n    pub id: i64,\n    pub title: String,\n    pub body: Option<String>,\n    pub archived: bool,\n}\n\n/// The Crabrix SQL host returns every non-NULL cell as text and NULL as `None`.\n/// Convert one row into a `Note`, or return `Err` when it does not fit the type.\npub fn note_from_row(row: &[Option<&str>]) -> Result<Note, String> {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, implement `note_from_row` for a row of `SELECT id, title, body, archived FROM notes`. `id` is a required `i64`. `title` is a required `String`, and an empty string is allowed. `body` is `Option<String>`: NULL is `None` and an empty string stays `Some(\"\")`. `archived` is `bool` from exactly `\"0\"` or `\"1\"`. Return `Err` for any other number of cells, a NULL `id`, `title` or `archived`, an `id` that is not an `i64`, and any other `archived` text. Keep the `Note` struct and the signature, and do not edit the private verification caller.",
+    "success": "The private caller accepts valid rows, including `i64::MIN`, `i64::MAX`, an empty title and the text `NULL`, and rejects overflow, `12abc`, `1.5`, NULL id, NULL title, `archived` values `2`, `true` and NULL, and rows of 0, 3 or 5 cells.",
+    "question": "A `notes` row has `body = ''`. Which Rust value should `note_from_row` produce for `body`?",
+    "answers": [
+      "`None`",
+      "An error, because empty text is invalid",
+      "`Some(\"NULL\".to_owned())`",
+      "`Some(String::new())`"
+    ],
+    "correctAnswer": 3,
+    "feedback": "The column is not NULL; it holds an empty string. `Option<String>` can express both, so keep `Some(\"\")` and reserve `None` for NULL.",
+    "recall": [
+      {
+        "question": "What does this return, and why is that the right behaviour for a value read from an INTEGER column?",
+        "code": "\"9223372036854775808\".parse::<i64>()",
+        "answer": "`Err(…)`, because the value is one past `i64::MAX`. SQLite INTEGER is a signed 64-bit number, so a value outside `i64` cannot come from a correct INTEGER column; reporting it beats wrapping or saturating."
+      },
+      {
+        "question": "Why use `let [id, title, body, archived] = row else { … }` instead of indexing `row[0]` to `row[3]`?",
+        "answer": "The slice pattern checks the exact length in one place and returns an error for 3 or 5 cells. Indexing panics on a short row and silently ignores extra columns, for example after a migration changed the query."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“An empty column and a NULL column are the same thing, so both can become `None`.”",
+    "correction": "NULL means no value; `''` is a value. The database keeps them apart and `Option<String>` can too: `None` for NULL, `Some(String::new())` for empty text.",
+    "traceSteps": [
+      {
+        "title": "Check the shape",
+        "detail": "`[Some(\"5\"), Some(\"t\"), None]` has three cells, so the slice pattern fails and the function returns an error."
+      },
+      {
+        "title": "Parse required values",
+        "detail": "`Some(\"12abc\")` for `id` fails `parse::<i64>()`, and `None` for `title` fails `ok_or`."
+      },
+      {
+        "title": "Map nullable values",
+        "detail": "A `None` body stays `None`, `Some(\"\")` stays `Some(\"\")`, and `archived` accepts only `\"0\"` and `\"1\"`."
+      }
+    ],
+    "transferChallenge": "Write `fn notes_from_result(columns: &[&str], rows: &[Vec<Option<&str>>]) -> Result<Vec<Note>, String>` that also checks the column names are exactly `id, title, body, archived` in that order and reports the index of the first bad row.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "All or Nothing: Transactions",
+        "concept": "BEGIN IMMEDIATE … COMMIT and rollback"
+      },
+      {
+        "direction": "next",
+        "title": "Foreign Keys and ON DELETE",
+        "concept": "REFERENCES, CASCADE, SET NULL and RESTRICT"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "Datatypes in SQLite",
+      "url": "https://www.sqlite.org/datatype3.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-typed-rows.png",
+    "alt": "Diagram for Read Rows into Rust Types: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "One conversion function for a three-column row: NULL becomes `None`, while text that is not an integer and a NULL in a required column become errors."
+  },
+  "contentDigest": "3c70bef6839f7866222d530f152cf2c119d3bf6989e242096bedcde605f9cf93"
+}

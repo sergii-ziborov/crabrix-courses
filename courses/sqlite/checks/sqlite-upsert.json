@@ -1,0 +1,62 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-upsert",
+    "patternID": "sqlite-upsert",
+    "projectName": "sqlite-upsert-lab",
+    "source": "/// One statement that saves a setting. Parameters: ?1 key, ?2 value, ?3 timestamp\n/// (ISO-8601 UTC text). Insert new keys; update existing keys in place, but only\n/// when ?3 is newer than the stored updated_at.\npub fn save_setting_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\nfn db(sql: &str, params: &[&str], read_only: bool) -> String {\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        params.iter().map(|p| quote(p)).collect::<Vec<_>>().join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[&str], oracle: &str) {\n    assert_eq!(\n        db(sql, params, true),\n        db(oracle, &[], true),\n        \"query result differs from the independent oracle\"\n    );\n}\n\nconst ROWS: &str = \"SELECT key, value, created_at, updated_at, revision FROM settings ORDER BY key\";\nconst THEME_LIGHT: &str = \"SELECT 'theme' AS key, 'light' AS value, '2026-03-01T10:00:00Z' AS created_at, '2026-03-01T11:00:00Z' AS updated_at, 2 AS revision\";\n\nfn save(key: &str, value: &str, at: &str) {\n    let result = db(solution::save_setting_sql(), &[key, value, at], false);\n    assert!(!failed(&result), \"saving a setting failed: {result}\");\n}\n\nfn main() {\n    ok(\"CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1));\");\n    save(\"theme\", \"dark\", \"2026-03-01T10:00:00Z\");\n    same(ROWS, &[], \"SELECT 'theme' AS key, 'dark' AS value, '2026-03-01T10:00:00Z' AS created_at, '2026-03-01T10:00:00Z' AS updated_at, 1 AS revision\");\n\n    save(\"theme\", \"light\", \"2026-03-01T11:00:00Z\");\n    same(ROWS, &[], THEME_LIGHT);\n    // DO UPDATE changes the row in place; REPLACE would delete it and insert rowid 2.\n    same(\"SELECT rowid AS r FROM settings WHERE key = 'theme'\", &[], \"SELECT 1 AS r\");\n\n    save(\"theme\", \"blue\", \"2026-03-01T09:30:00Z\");\n    same(ROWS, &[], THEME_LIGHT);\n    save(\"theme\", \"sepia\", \"2026-03-01T11:00:00Z\");\n    same(ROWS, &[], THEME_LIGHT);\n\n    save(\"font\", \"Ada's Mono 🦀\", \"2026-03-02T08:00:00Z\");\n    save(\"x'); DROP TABLE settings; --\", \"kept as data\", \"2026-03-02T09:00:00Z\");\n    same(ROWS, &[], \"SELECT 'font' AS key, 'Ada''s Mono 🦀' AS value, '2026-03-02T08:00:00Z' AS created_at, '2026-03-02T08:00:00Z' AS updated_at, 1 AS revision UNION ALL SELECT 'theme', 'light', '2026-03-01T10:00:00Z', '2026-03-01T11:00:00Z', 2 UNION ALL SELECT 'x''); DROP TABLE settings; --', 'kept as data', '2026-03-02T09:00:00Z', '2026-03-02T09:00:00Z', 1\");\n\n    save(\"font\", \"Fira Code\", \"2026-03-03T08:00:00Z\");\n    save(\"font\", \"Iosevka\", \"2026-03-04T08:00:00Z\");\n    same(\"SELECT value, created_at, revision FROM settings WHERE key = 'font'\", &[], \"SELECT 'Iosevka' AS value, '2026-03-02T08:00:00Z' AS created_at, 3 AS revision\");\n    println!(\"PASS sqlite-upsert\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "save theme=dark at 2026-03-01T10:00:00Z into an empty table",
+        "expectedAnswer": "theme | dark | created 10:00 | updated 10:00 | revision 1"
+      },
+      {
+        "kind": "semantic",
+        "input": "save theme=light at 11:00",
+        "expectedAnswer": "light, created_at still 10:00, updated 11:00, revision 2, same rowid"
+      },
+      {
+        "kind": "boundary",
+        "input": "save theme=blue at 09:30 (older)",
+        "expectedAnswer": "no change, no error"
+      },
+      {
+        "kind": "boundary",
+        "input": "save theme=sepia at 11:00 (same time)",
+        "expectedAnswer": "no change, no error"
+      },
+      {
+        "kind": "adversarial",
+        "input": "save key x'); DROP TABLE settings; -- and value Ada's Mono 🦀",
+        "expectedAnswer": "both stored verbatim as data"
+      },
+      {
+        "kind": "semantic",
+        "input": "two newer saves of font",
+        "expectedAnswer": "revision 3, created_at of the first save"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-upsert\n",
+    "requiredSourceFragments": [
+      "pub fn save_setting_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-upsert\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn save_setting_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

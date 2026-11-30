@@ -1,0 +1,81 @@
+{
+  "id": "sqlite-composite-index",
+  "parentID": "sqlite-indexes",
+  "order": 1,
+  "title": "Choose a Composite Index",
+  "concept": "Equality columns first, then the sort column; prove it with the plan",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "For `WHERE a = ? AND b = ? ORDER BY c`, an index on `(a, b, c)` finds the rows and returns them already sorted; the plan shows `SEARCH` with no temporary sort.",
+    "rule": "Put equality columns first, with the one other queries filter on alone leftmost, then the ORDER BY column, and verify with `EXPLAIN QUERY PLAN` that the plan shows `SEARCH … (a=? AND b=?)` and no `TEMP B-TREE`.",
+    "explanation": "The orders screen runs `SELECT id, created_at, total FROM orders WHERE customer_id = ?1 AND status = ?2 ORDER BY created_at DESC LIMIT 20`. Without an index, SQLite scans every order and sorts the matches before it can return the first 20. The goal is a plan in which SQLite jumps to the first matching entry, reads 20 entries in order and stops.\n\nIn an index on `(customer_id, status, created_at)`, all entries for customer 3 with status `paid` sit next to each other, already ordered by `created_at`. SQLite searches with both equality columns and walks that run backwards for `DESC`, so no sort is needed and `LIMIT 20` stops after 20 entries. The plan says `SEARCH orders USING INDEX … (customer_id=? AND status=?)` and nothing else.\n\nEvery other order fails in its own way. `(customer_id, status)` finds the rows but keeps `USE TEMP B-TREE FOR ORDER BY`. `(customer_id, created_at, status)` stops the search after `customer_id`, because `created_at` has no equality condition, and checks `status` entry by entry. An index that starts with `created_at` cannot search at all. `(status, customer_id, created_at)` serves this query just as well, so why prefer `customer_id` first? Because of the other query on the same screen, `SELECT count(*) FROM orders WHERE customer_id = ?1`: by the leftmost-prefix rule only an index that starts with `customer_id` can search for it, and one well-ordered index then answers both queries.\n\nAdding `total` as a fourth column, `(customer_id, status, created_at, total)`, makes the index covering for the screen query: every selected column is in the index (`id` is the rowid, which every index contains), the plan says `COVERING INDEX`, and SQLite never reads the table. It costs a bigger index, so choose it for queries that run often.\n\nAn index never changes results, only how they are found. The lab's caller checks that by comparing your indexed query with the same query written with `NOT INDEXED`, which forbids SQLite to use any index, and it allows exactly one index on `orders`, because every index makes each write to the table more expensive.\n\nTerminal practice: Create the lab's `orders` table in `shop.db` with `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300) INSERT INTO orders SELECT i, i % 7, CASE i % 3 WHEN 0 THEN 'new' WHEN 1 THEN 'paid' ELSE 'shipped' END, printf('2026-01-01T%02d:%02d:00Z', i / 60, i % 60), i * 10 FROM n`, capture the plan of the screen query with literal values, add your index and capture it again. Try the wrong orders from this lesson, removing the index between attempts with `DROP INDEX name`.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "// Predict what SQLite can do with one index for:\n//   WHERE <equality columns> ORDER BY <sort column>\nfn predict(index: &[&str], equal: &[&str], sort: &str) -> String {\n    let used = index.iter().take_while(|column| equal.contains(column)).count();\n    if used == 0 {\n        return \"SCAN: the leftmost column is not constrained\".into();\n    }\n    let all_equal = used == equal.len();\n    let sorted = index.get(used) == Some(&sort);\n    let searched = index[..used].join(\"=? AND \");\n    match (all_equal, sorted) {\n        (true, true) => format!(\"SEARCH ({searched}=?), rows already in {sort} order\"),\n        (true, false) => format!(\"SEARCH ({searched}=?) + TEMP B-TREE sort\"),\n        (false, _) => format!(\"SEARCH ({searched}=?), other filters checked row by row\"),\n    }\n}\n\nfn main() {\n    let equal = [\"conversation_id\", \"deleted\"];\n    for index in [\n        &[\"conversation_id\", \"deleted\", \"sent_at\"][..],\n        &[\"conversation_id\", \"deleted\"][..],\n        &[\"conversation_id\", \"sent_at\", \"deleted\"][..],\n        &[\"sent_at\", \"conversation_id\"][..],\n    ] {\n        println!(\"{index:?}\\n  -> {}\", predict(index, &equal, \"sent_at\"));\n    }\n}\n",
+    "exampleCaption": "A small planner model for a messages screen: equality columns first and the sort column next give a search without a sort; other orders fall back.",
+    "practiceCode": "/// One CREATE INDEX statement for the orders screen query:\n/// WHERE customer_id = ?1 AND status = ?2 ORDER BY created_at DESC LIMIT 20\npub fn index_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, return one `CREATE INDEX` statement on `orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, total INTEGER NOT NULL)` such that `EXPLAIN QUERY PLAN` for `SELECT id, created_at, total FROM orders WHERE customer_id = ?1 AND status = ?2 ORDER BY created_at DESC LIMIT 20` shows `SEARCH` with `(customer_id=? AND status=?)` and neither `SCAN` nor `TEMP B-TREE`, and for `SELECT count(*) FROM orders WHERE customer_id = ?1` shows `SEARCH` with `(customer_id=?)`. Exactly one index may exist on `orders` afterwards; any index name works.",
+    "success": "The private caller sees `SCAN` and a temporary sort before your index, `SEARCH … (customer_id=? AND status=?)` without a sort after it, a searched per-customer count, exactly one index, and results identical to a `NOT INDEXED` oracle for four customer and status pairs and after a new order.",
+    "question": "Which index returns `WHERE customer_id = ?1 AND status = ?2 ORDER BY created_at DESC` without a temporary sort and also serves `WHERE customer_id = ?1` alone?",
+    "answers": [
+      "`(status, customer_id, created_at)`",
+      "`(customer_id, status, created_at)`",
+      "`(customer_id, created_at, status)`",
+      "`(created_at, customer_id, status)`"
+    ],
+    "correctAnswer": 1,
+    "feedback": "Both equality columns come first so the search can use them, `created_at` next so matching entries are already sorted, and `customer_id` leftmost so the per-customer count can search the same index.",
+    "recall": [
+      {
+        "question": "What plan does this index give for `WHERE customer_id = ?1 AND status = ?2 ORDER BY created_at DESC`, and why?",
+        "code": "CREATE INDEX ix ON orders (customer_id, created_at, status);",
+        "answer": "`SEARCH orders USING INDEX ix (customer_id=?)` only. The search stops at `created_at`, which has no equality condition, so `status` is checked entry by entry. The order is right, so there is no sort, but more entries are read than with `(customer_id, status, created_at)`."
+      },
+      {
+        "question": "When does adding `total` as a fourth index column help the screen query?",
+        "answer": "It makes the index covering: `id` is the rowid and `customer_id`, `status`, `created_at` and `total` are all in the index, so the plan says `COVERING INDEX` and SQLite never reads the table. It costs a larger index and slightly slower writes."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“Column order inside a composite index does not matter as long as every filtered column is in it.”",
+    "correction": "The order decides what can be searched and what comes out sorted: equality columns first, the sort column next, and the column other queries filter on alone leftmost.",
+    "traceSteps": [
+      {
+        "title": "Before",
+        "detail": "The plan has `SCAN orders` and `USE TEMP B-TREE FOR ORDER BY`."
+      },
+      {
+        "title": "After",
+        "detail": "With `(customer_id, status, created_at)` it is one line, `SEARCH orders USING INDEX … (customer_id=? AND status=?)`."
+      },
+      {
+        "title": "Second query",
+        "detail": "`SELECT count(*) … WHERE customer_id = ?1` becomes `SEARCH orders USING COVERING INDEX … (customer_id=?)`."
+      }
+    ],
+    "transferChallenge": "The screen gains a filter `AND created_at >= ?3`. Predict the plan with your index, check it in the terminal, and explain why a range on the last index column still avoids the sort.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Read EXPLAIN QUERY PLAN",
+        "concept": "SCAN, SEARCH, covering indexes and sorts"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "The SQLite query optimizer overview",
+      "url": "https://www.sqlite.org/optoverview.html"
+    },
+    {
+      "title": "CREATE INDEX",
+      "url": "https://www.sqlite.org/lang_createindex.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-composite-index.png",
+    "alt": "Diagram for Choose a Composite Index: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A small planner model for a messages screen: equality columns first and the sort column next give a search without a sort; other orders fall back."
+  },
+  "contentDigest": "b32b94888ae337e292abd23b0ae45d8abec42c3e1f7ebc14ab636d2aa53443fe"
+}
