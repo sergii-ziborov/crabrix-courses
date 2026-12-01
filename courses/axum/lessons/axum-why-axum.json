@@ -1,0 +1,91 @@
+{
+  "id": "axum-why-axum",
+  "parentID": "axum-start",
+  "order": 0,
+  "title": "Why Axum",
+  "concept": "A typed Rust HTTP library on Hyper and Tower, next to Next.js, Express and Actix Web",
+  "minutes": 20,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "See what Axum is and what it is not: a Rust backend library on Hyper and Tower, compared with Next.js, Express and Actix Web, with one measured endpoint and an honest list of cases where Node.js is the better start.",
+    "rule": "Choose by the job: Axum for typed, lean HTTP services in Rust; Next.js when the product is a React web app; Express when a thin Node.js API and the npm ecosystem matter most.",
+    "explanation": "Axum is a library for building HTTP services in Rust, maintained by the Tokio project. It is not a platform: you write `main`, pick the runtime and decide what runs. Three crates do the heavy lifting underneath. Hyper implements HTTP/1 and HTTP/2, Tokio runs the asynchronous tasks, and Tower defines `Service`, an asynchronous function from a request to a response, and `Layer`, a wrapper that turns one service into another. Axum adds routing, extractors and response conversion on top, and its crate forbids `unsafe` code in its own source.\n\nAxum and Next.js do different jobs. Next.js is a React framework: pages and layouts are React components rendered on the server or at build time and hydrated in the browser, with bundling, file-based routing, image optimisation and caching built in. Route handlers such as `app/api/hello/route.ts` let a Next.js app expose JSON endpoints, but they are a side door of a UI framework. Axum renders no React, ships no bundler and has no opinion about the front end. Many teams use both: Next.js for the web interface, and an Axum service behind it for the API, background jobs or data-heavy work.\n\nExpress is Axum's closest JavaScript relative: a small Node.js library in which middleware is `(req, res, next)` and handlers write to `res`. It is dynamically typed, so checking `req.params` and `req.body` is your code's or a validation library's job, and a mistake shows up when the request arrives. Express 5 passes rejected promises from async handlers to the error middleware. Your JavaScript runs on one thread per Node.js process, so you scale with more processes. Actix Web is Axum's closest Rust peer: mature and very fast, with the same extractor idea (`web::Path`, `web::Json`, `web::Data`) and optional route macros such as `#[get(\"/\")]`. It runs on Tokio through its own actix-rt runtime and defines its own `Service` and middleware traits, so Tower middleware needs an adapter there.\n\nTower is the reason Axum's middleware story is strong. Every `Router`, handler and middleware is a Tower `Service`, so anything written for Tower wraps it: timeouts, concurrency and rate limits, load shedding, retries, and tower-http's CORS, tracing, compression and request-id layers. tonic, the gRPC library, is built on Hyper and Tower as well, so one stack can serve REST and gRPC side by side. `ServiceExt::oneshot`, which this course uses to call a Router without a socket, is a Tower method: middleware is tested exactly like a handler, in memory.\n\nA handler is an ordinary `async fn`. Its arguments state what it needs, such as `Path<u32>`, `State<Db>`, `HeaderMap` or a `String` body, and its return type states how it answers. Axum implements its `Handler` trait for functions whose arguments are all extractors and whose return value implements `IntoResponse`, so a body extractor in the wrong position or a return value that is not a response is a compile error, not a runtime surprise. Validation follows the types: send /api/tasks/seven to a `Path<u32>` route and Axum answers 400 before your code runs. The compiler messages for a broken handler can be long; Axum's `#[debug_handler]` attribute, behind the `macros` feature on desktop, shortens them.\n\nOne measured comparison. On 1 December 2026 the same endpoint, GET /api/hello answering {\"message\":\"hello\"}, was served on one Mac (Apple M4, macOS 27.2) by Axum 0.8.9 on Tokio 1.54.1 with the multi-threaded runtime, by Express 5.3.0 on Node.js 22.13.1, and by Next.js 15.5.29 with `next start`. ApacheBench sent 20,000 requests, 50 at a time, without keep-alive, and the numbers are from the second, warm run. Requests per second: Axum 21,176, Express 10,794, Next.js 1,845. Mean and p99 latency: 2.4 and 13 ms, 4.6 and 13 ms, 27.1 and 144 ms. Idle memory (RSS): 2.9 MB, 57.6 MB and 179.9 MB; peak under load: 3.1 MB, 94.8 MB and 287.6 MB. CPU time for the 20,000 requests: 0.68 s, 2.15 s and 9.42 s. Median cold start, from launching the process to the first answered request: 6.6 ms, 166 ms and 794 ms. What you deploy: a 1.6 MiB release binary, 3.8 MiB of node_modules for Express, and for Next.js about 323 MiB: 321 MiB of production node_modules (124 MiB of it the native SWC compiler) plus a 1.4 MiB .next build, not counting its build cache.\n\nRead those numbers as runtime cost, not as a verdict. Next.js is a full-stack React framework, and this test used none of its page rendering, caching or static generation; it measured what its server costs for one tiny JSON route. Express ran as a single Node.js process; a cluster of processes would raise its throughput along with its memory. Each server was measured once, on one machine, over loopback and without keep-alive, so connection setup is part of every request. A real API spends much of its time waiting for a database or another service, and then the framework's share of the latency shrinks. What does carry over is the shape: a Rust service starts in milliseconds, idles in a few megabytes and spends less CPU per request, which matters for scale-to-zero hosting, small containers, many small services and shared machines.\n\nWhen Next.js or Node.js is the better choice: choose Next.js when the product is a web interface, with React pages rendered on the server for search engines, a React design system and a team that already writes TypeScript. Choose Node.js with Express or a similar library when the API is thin glue in front of a database or services whose official SDKs are JavaScript, when sharing types and code with the front end matters, or when the team must ship this week and nobody writes Rust. Choose Axum when each request does real work, when the service must stay fast and small under load or runs as many instances, when it belongs to a Rust codebase, and when you want the compiler to check the request contract. Rust's costs are real too: longer builds, a steeper learning curve and a smaller web ecosystem than npm.\n\nHow this course runs Axum: on the phone, in memory. Every request goes through `oneshot` on a current-thread Tokio runtime, and no socket is opened. The device profile leaves out the `json` and `query` features and serde derive, so the labs build JSON by hand and parse raw query strings, which also shows what those features do for you. The lesson From In-Memory Router to a Desktop Server serves the same kind of `app()` over TCP. This lesson's practice code is the exact Axum server that was measured; it is desktop only.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    extract::Path,\n    http::{header, Request},\n    response::IntoResponse,\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n// The benchmark's endpoint as a plain async function. The phone profile has\n// no serde_json, so the JSON text is written by hand.\nasync fn hello() -> impl IntoResponse {\n    (\n        [(header::CONTENT_TYPE, \"application/json\")],\n        r#\"{\"message\":\"hello\"}\"#,\n    )\n}\n\n// The argument type is the validation: a non-number never reaches the body.\nasync fn task(Path(id): Path<u32>) -> String {\n    format!(\"task {id}\")\n}\n\nfn main() {\n    let app: Router = Router::new()\n        .route(\"/api/hello\", get(hello))\n        .route(\"/api/tasks/{id}\", get(task));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for uri in [\"/api/hello\", \"/api/tasks/7\", \"/api/tasks/seven\"] {\n            let request = Request::builder().uri(uri).body(Body::empty()).unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let status = response.status();\n            let body = to_bytes(response.into_body(), 1024).await.unwrap();\n            println!(\"{uri} -> {status} {}\", String::from_utf8_lossy(&body));\n        }\n    });\n}\n",
+    "exampleCaption": "The benchmark endpoint served in memory on the phone: plain async functions answer 200, and Path<u32> rejects seven with 400 before the handler runs.",
+    "practiceCode": "// DESKTOP ONLY: the exact Axum server measured on 1 December 2026.\n// Cargo.toml: axum = \"0.8\" (resolved to 0.8.9), serde_json = \"1.0.154\",\n// tokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"net\"] }\n// cargo build --release, start target/release/rust-axum, then in a second\n// terminal: ab -n 20000 -c 50 http://127.0.0.1:3001/api/hello\nuse axum::{routing::get, Json, Router};\nuse serde_json::{json, Value};\n\nasync fn hello() -> Json<Value> {\n    Json(json!({ \"message\": \"hello\" }))\n}\n\n#[tokio::main]\nasync fn main() {\n    let app = Router::new().route(\"/api/hello\", get(hello));\n    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3001\").await.unwrap();\n    axum::serve(listener, app).await.unwrap();\n}\n",
+    "task": "Read the measurements and the caveats. Then decide which tool you would start each of these with, and write one reason each: a marketing site with a blog and a signup form; an API that validates and resizes 5,000 uploaded images a minute; a weekend prototype in front of a hosted database. On a desktop you can rebuild the measured server from the practice code and repeat the ApacheBench command.",
+    "success": "You can say what each number measures and what it does not, explain why Tower middleware and typed extractors matter, and name a project where Next.js or Express is the better start.",
+    "question": "In the measurement, Next.js served 1,845 requests per second and Axum 21,176. What does that show?",
+    "answers": [
+      "Next.js renders React pages about eleven times slower than Axum renders them",
+      "For one tiny JSON route on that Mac, the Next.js server spent far more CPU and memory per request; it says nothing about page rendering or a database-bound API",
+      "Any app moved from Next.js to Axum becomes about eleven times faster"
+    ],
+    "correctAnswer": 1,
+    "feedback": "The test isolates the runtime cost of one JSON route. Next.js's real work, rendering React, was not measured, and an API that waits on a database would narrow the gap.",
+    "recall": [
+      {
+        "question": "Why can a Tower layer such as a timeout or tower-http's CORS layer wrap an Axum Router directly, but not an Actix Web app?",
+        "answer": "Axum's Router, handlers and middleware are all Tower `Service`s, so any Tower `Layer` wraps them. Actix Web defines its own `Service` and middleware traits on its actix-rt runtime, so a Tower layer needs an adapter there."
+      },
+      {
+        "question": "A team needs server-rendered React pages for search engines, plus one contact-form endpoint. Why is Next.js the better start than Axum?",
+        "answer": "The main job is a React web interface: Next.js renders the pages on the server, bundles the client code and has route handlers for a small endpoint. Axum renders no React; it fits behind such a front end when the API itself is heavy or performance-critical."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Axum is a faster replacement for Next.js.",
+    "correction": "Next.js is a React framework for web interfaces; Axum is a Rust HTTP library for backend services. They solve different problems and are often used together, Axum behind a Next.js front end.",
+    "traceSteps": [
+      {
+        "title": "Connection",
+        "detail": "Hyper parses the HTTP request, and a Tokio task drives the connection."
+      },
+      {
+        "title": "Tower and routing",
+        "detail": "Layers wrap the Router; the Router matches path and method, and extractors parse or reject the request."
+      },
+      {
+        "title": "Handler",
+        "detail": "Your async fn runs with typed values and returns a value that implements `IntoResponse`."
+      }
+    ],
+    "transferChallenge": "Pick a service you know, from a hobby project or from work, and write one paragraph each on how it would look as a Next.js route handler, an Express app and an Axum service: where validation lives, how you would test it, and what it would cost to keep running while idle.",
+    "connections": [
+      {
+        "direction": "next",
+        "title": "A Router You Can Call Without a Socket",
+        "concept": "Handlers become services; oneshot sends one request in memory"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "Tower: Service and Layer",
+      "url": "https://docs.rs/tower/0.5.2/tower/"
+    },
+    {
+      "title": "Next.js route handlers",
+      "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route"
+    },
+    {
+      "title": "Express 5 migration guide",
+      "url": "https://expressjs.com/en/guide/migrating-5.html"
+    },
+    {
+      "title": "Actix Web documentation",
+      "url": "https://actix.rs/docs/"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-why-axum.png",
+    "alt": "Bar chart of one JSON endpoint measured on an Apple M4 Mac. Requests per second: Axum 21,176, Express 10,794, Next.js 1,845; Peak memory under load: Axum 3.1 MB, Express 94.8 MB, Next.js 287.6 MB; CPU time for 20,000 requests: Axum 0.68 s, Express 2.15 s, Next.js 9.42 s; Median cold start: Axum 6.6 ms, Express 166 ms, Next.js 794 ms.",
+    "caption": "Measured on one Mac with one JSON endpoint: requests per second, peak memory, CPU time and cold start for Axum, Express and Next.js."
+  },
+  "contentDigest": "67a7f91518b01087d1c1d0c8708783b92f9a67bab5cdfc2b3268c8d1887f6704"
+}

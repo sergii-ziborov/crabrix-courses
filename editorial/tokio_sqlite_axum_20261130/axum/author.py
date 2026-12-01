@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 from content import LESSONS, TERMS, UNITS  # noqa: E402
 
 REVISION = "tokio_sqlite_axum_20261130"
+CONTENT_VERSION = "1.1.0"  # 1.0.0: 11 lessons; 1.1.0: 21 lessons in six units
 CARGO_FILES = ["Cargo.toml", "Cargo.lock", "src/main.rs"]
 STD_LAB = "axum-route-matching"
 ROUTES = ('[("GET", "/tasks"), ("POST", "/tasks"), ("GET", "/tasks/{id}"), ("DELETE", "/tasks/{id}"), '
@@ -247,14 +248,14 @@ def main() -> None:
         "title": "Axum: Routers, State and Extractors",
         "subtitle": "Build and test HTTP services in memory on iPhone, then serve them on desktop",
         "systemImage": "point.3.connected.trianglepath.dotted", "theme": "projects",
-        "contentVersion": "1.0.0", "minimumAppVersion": "1.1.8",
+        "contentVersion": CONTENT_VERSION, "minimumAppVersion": "1.1.8",
         "requiredCapabilities": ["workflow-terminal-v1"],
         "unitIDs": [u["id"] for u in UNITS]}
     if course_path.exists() and "contentDigest" in load(course_path):
         course["contentDigest"] = load(course_path)["contentDigest"]
     save(course_path, course)
     save(COURSE / "provenance.json", {
-        "contentVersion": "1.0.0", "courseID": "axum", "editorialRevision": REVISION,
+        "contentVersion": CONTENT_VERSION, "courseID": "axum", "editorialRevision": REVISION,
         "sourceURL": "https://github.com/sergii-ziborov/crabrix-courses"})
     save(COURSE / "terms.json", [
         {"id": tid, "order": 400 + index, "topic": topic, "term": term, "description": text}

@@ -8,6 +8,8 @@ the unchanged starter, the wrong variant and a forged variant (wrong code that
 prints the success line first) do not satisfy the app's compilerRun rule
 (successful exit and the success line). The std-v1 lab follows the
 workflow_route_20261107 scheme, and its cases are cross-checked against Axum.
+Since 1.1.0 it also checks the Why Axum reading lesson against its benchmark
+evidence and runs two probes behind statements in the new lessons' prose.
 """
 import hashlib
 import json
@@ -191,8 +193,13 @@ def dependency_set() -> dict:
             found[name] = version.lstrip("v")
     assert found == QUALIFIED, {k: (found.get(k), QUALIFIED.get(k)) for k in set(found) | set(QUALIFIED)
                                 if found.get(k) != QUALIFIED.get(k)}
-    locks = {(COURSE / "projects" / p.name / "Cargo.lock").read_text().replace(p.name, "ROOT")
-             for p in (COURSE / "projects").iterdir() if (p / "Cargo.lock").exists()}
+    # Cargo orders [[package]] entries by name, so the root package of axum-body-limit
+    # sorts before axum-core; compare the set of entries, with the root renamed.
+    def graph(project: Path) -> tuple:
+        entries = (project / "Cargo.lock").read_text().split("\n\n")
+        return tuple(sorted(entry.strip().replace(f'name = "{project.name}"', 'name = "ROOT"')
+                            for entry in entries))
+    locks = {graph(p) for p in (COURSE / "projects").iterdir() if (p / "Cargo.lock").exists()}
     assert len(locks) == 1, "every Cargo lab pins the same graph"
     return {"count": len(found), "matchesQualifiedProfile": True, "crates": found}
 
@@ -240,6 +247,113 @@ def verify_desktop() -> dict:
             "dependencies": 'axum = "=0.8.9" (default features); tokio =1.54.1 macros, rt-multi-thread, net, signal'}
 
 
+WHY = "axum-why-axum"
+EVIDENCE = HERE / "evidence" / "why-axum-20261201"
+
+
+def http_get(url: str, attempts: int = 100):
+    for _ in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=1) as response:
+                return response.status, response.headers.get("content-type"), response.read().decode()
+        except OSError:
+            time.sleep(0.1)
+    raise AssertionError(f"no answer from {url}")
+
+
+def verify_why() -> dict:
+    """The reading lesson: its numbers come from the raw results, its in-memory
+    example runs natively and on wasm, and its practice code is the measured
+    desktop server, rebuilt from the benchmark's own lock."""
+    lesson = json.loads((COURSE / "lessons" / f"{WHY}.json").read_text())
+    text = lesson["writing"]["explanation"]
+    summary = json.loads((EVIDENCE / "summary.json").read_text())
+    raw = {name: json.loads((EVIDENCE / f"results-{name}.json").read_text()) for name in ("rust", "express", "next")}
+    order = ("rust", "express", "next")
+    warm = {name: raw[name]["run2"] for name in order}
+    quoted = [
+        f"Axum {float(warm['rust']['rps']):,.0f}, Express {float(warm['express']['rps']):,.0f}, "
+        f"Next.js {float(warm['next']['rps']):,.0f}",
+        ", ".join(f"{float(warm[n]['mean_ms']):.1f} and {warm[n]['p99_ms']} ms" for n in order[:2])
+        + f", {float(warm['next']['mean_ms']):.1f} and {warm['next']['p99_ms']} ms",
+        f"{raw['rust']['idle_rss_mb']} MB, {raw['express']['idle_rss_mb']} MB and {raw['next']['idle_rss_mb']} MB",
+        f"{warm['rust']['peak_rss_mb']} MB, {warm['express']['peak_rss_mb']} MB and {warm['next']['peak_rss_mb']} MB",
+        f"{warm['rust']['cpu_s']:.2f} s, {warm['express']['cpu_s']:.2f} s and {warm['next']['cpu_s']:.2f} s",
+        "{:g} ms, {:g} ms and {:g} ms".format(*(summary["table"]["coldStartMedianMs"][k] for k in ("axum", "express", "next"))),
+        "20,000 requests, 50 at a time, without keep-alive",
+    ]
+    for phrase in quoted:
+        assert phrase in text, ("lesson text does not quote the measured value", phrase)
+    for name in order:
+        assert warm[name]["complete"] == "20000" and warm[name]["failed"] == "0" and warm[name]["non2xx"] == "0", name
+    # The in-memory example, in the device profile.
+    folder = project_copy("axum-task-service", "why-example", lesson["writing"]["exampleCode"])
+    native = sh(["cargo", "run", "--locked", "--offline", "-q"], cwd=folder)
+    build = sh(["cargo", "build", "--locked", "--offline", "-q", "--target", WASM], cwd=folder)
+    assert build.returncode == 0, build.stderr[-2000:]
+    on_wasm = wasm_run(TARGET / WASM / "debug" / "axum-task-service.wasm")
+    expected = ['/api/hello -> 200 OK {"message":"hello"}', "/api/tasks/7 -> 200 OK task 7",
+                "/api/tasks/seven -> 400 Bad Request"]
+    for result in (native, on_wasm):
+        assert result.returncode == 0 and all(line in result.stdout for line in expected), result.stdout
+    # The practice code is the measured server: same source, same lock.
+    measured = (EVIDENCE / "rust-axum" / "src" / "main.rs").read_text()
+    practice = lesson["writing"]["practiceCode"]
+    assert practice.endswith(measured), "practice code must be the measured main.rs"
+    desktop = OUT / "why-desktop"
+    shutil.rmtree(desktop, ignore_errors=True)
+    (desktop / "src").mkdir(parents=True)
+    for name in ("Cargo.toml", "Cargo.lock"):
+        shutil.copy(EVIDENCE / "rust-axum" / name, desktop / name)
+    (desktop / "src" / "main.rs").write_text(practice)
+    built = sh(["cargo", "build", "--release", "--locked", "--offline", "-q"], cwd=desktop)
+    assert built.returncode == 0, built.stderr[-2000:]
+    server = subprocess.Popen([str(TARGET / "release" / "rust-axum")],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        status, content_type, body = http_get("http://127.0.0.1:3001/api/hello")
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+    assert (status, content_type, json.loads(body)) == (200, "application/json", {"message": "hello"})
+    print("why-axum lesson ok")
+    return {"id": WHY, "quotedFromRawResults": quoted,
+            "example": {"nativeExitCode": native.returncode, "wasmExitCode": on_wasm.returncode},
+            "measuredServer": {"build": "cargo build --release --locked --offline (benchmark Cargo.lock)",
+                               "status": status, "contentType": content_type, "body": json.loads(body)},
+            "evidence": str(EVIDENCE.relative_to(ROOT))}
+
+
+def verify_claims() -> dict:
+    """Statements in the 1.1.0 prose that no lab asserts: a device-profile probe
+    (native only: catch_unwind needs unwinding, and wasm32-wasip1 aborts on panic)
+    and a desktop probe of the default Query and Json extractors."""
+    probe = project_copy("axum-task-service", "claims", (HERE / "probes" / "device-claims.rs").read_text())
+    device = sh(["cargo", "run", "--locked", "--offline", "-q"], cwd=probe)
+    assert device.returncode == 0 and "device claims agree" in device.stdout, device.stdout + device.stderr[-2000:]
+    folder = OUT / "desktop-extractors"
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(HERE / "probes" / "desktop-extractors", folder)
+    desktop = sh(["cargo", "run", "--locked", "--offline", "-q"], cwd=folder)
+    assert desktop.returncode == 0, desktop.stderr[-2000:]
+    expected = [
+        "GET /q?status=open&status=done [] -> 400 Failed to deserialize query string: duplicate field `status`",
+        "GET /q?colour=red [] -> 200 Params { status: None, limit: None }",
+        "GET /q?limit=300 [] -> 400 ",
+        'GET /q?status=a+b%21 [] -> 200 Params { status: Some("a b!"), limit: None }',
+        "POST /j [text/plain] -> 415 ",
+        "POST /j [application/json] -> 400 Failed to parse the request body as JSON",
+        "POST /j [application/json] -> 422 ",
+        'POST /j [application/json; charset=utf-8] -> 200 Note { text: "ok" }',
+    ]
+    for line in expected:
+        assert line in desktop.stdout, (line, desktop.stdout)
+    print("prose claims ok")
+    return {"deviceProbe": device.stdout.strip().splitlines(),
+            "desktopExtractors": desktop.stdout.strip().splitlines(),
+            "desktopDependencies": "axum =0.8.9 (default features), serde derive, serde_json 1.0.154, tokio =1.54.1 macros rt-multi-thread net"}
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "wasi-run.mjs").write_text(WASI_RUNNER)
@@ -254,18 +368,31 @@ def main() -> None:
         "stdLabs": [verify_std(lab) for lab in contracts["std"]],
         "cargoLabs": [verify_cargo(lab) for lab in contracts["cargo"]],
         "desktopExample": verify_desktop(),
+        "readingLesson": verify_why(),
+        "proseClaims": verify_claims(),
         "scope": ("Desktop rustc/cargo execution and wasm32-wasip1 builds run under Node's WASI. "
                   "Not run here: the Crabrix on-device compiler, WasmKit and an iPhone; the "
                   "two-minute figure comes from the app's 2026-10-25 Axum device measurement of "
-                  "the same 22-crate profile."),
+                  "the same 22-crate profile. The Why Axum benchmark is evidence recorded on "
+                  "2026-12-01 (evidence/why-axum-20261201); verify.py checks that the lesson quotes "
+                  "it and that the measured server still builds and answers, but does not re-run "
+                  "the load test."),
     }
     fmt = sh(["rustfmt", "--edition", "2021", "--check"]
              + [str(p) for p in sorted((COURSE / "projects").glob("*/src/main.rs"))])
     assert fmt.returncode == 0, fmt.stdout
     report["startersFormatted"] = True
+    wrong = sum(1 for lab in report["cargoLabs"] if not lab["cases"]["wrong"]["passed"])
+    report["summary"] = {
+        "cargoLabs": len(report["cargoLabs"]), "stdLabs": len(report["stdLabs"]),
+        "wrongVariantsRejected": wrong + sum(1 for lab in report["stdLabs"]
+                                             for case in lab["cases"] if case["kind"] == "wrong" and not case["passed"]),
+        "forgedVariantsRejected": sum(1 for lab in report["cargoLabs"] if not lab["cases"]["forgedVerdict"]["passed"]),
+        "allPassed": True,
+    }
     (HERE / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Verified", len(report["cargoLabs"]), "Cargo labs,", len(report["stdLabs"]),
-          "std-v1 lab and the desktop example")
+          "std-v1 lab, the desktop example, the reading lesson and the prose probes")
 
 
 if __name__ == "__main__":

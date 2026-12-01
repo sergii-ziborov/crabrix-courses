@@ -1,0 +1,88 @@
+{
+  "id": "axum-request-id",
+  "parentID": "axum-api",
+  "order": 2,
+  "title": "Request IDs and an Access Log in Middleware",
+  "concept": "from_fn_with_state, request extensions and layer order",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Give every request an id in middleware, pass it to handlers through request extensions, echo it in a response header, and write one access-log line per response, rejections included.",
+    "rule": "Middleware passes values inward through request extensions; the last layer added is outermost, so the middleware that creates a value must wrap the ones that read it.",
+    "explanation": "When a user reports a failed request, a request id lets you find it in the logs of every service it passed through. The lab's `assign_id` keeps an id that the client or a proxy already sent in `x-request-id` if it is 1 to 32 letters, digits or dashes, and otherwise issues req-1, req-2 and so on from a counter. Validating a client-supplied id matters because it ends up in your logs, where an unbounded or oddly formatted string could flood them or make lines misleading. The same id goes back to the client in the response header.\n\n`middleware::from_fn_with_state(state, f)` builds a layer from an async function whose first arguments are extractors such as `State<Telemetry>`, followed by the `Request` and `Next`. The state holds an `AtomicU32` counter and a `Mutex<Vec<String>>` log, shared through `Arc`. A middleware hands a value inward with `request.extensions_mut().insert(RequestId(..))`: extensions are a map keyed by type that travels with the request. A handler reads it with the `Extension<RequestId>` extractor. If no middleware inserted it, that extractor rejects with 500 Internal Server Error and the text Missing request extension, because the server is misconfigured, not the client; a unit test checks exactly that.\n\nOrder decides what each middleware sees. In `routes().layer(a).layer(b)` the last layer, b, is outermost: a request passes b, then a, then the router. The access log reads the id from the extensions, so `assign_id` must be the outer layer and `access_log` the inner one. Swapped, the log runs first, finds no id and writes id=-, which is this lab's wrong variant. The log records the status after `next.run` returns, so it also sees answers that no handler produced: the 400 from a `Path` rejection and the fallback's 404.\n\nOn desktop, the tracing crate with tower-http's `TraceLayer` and its request-id layers, `SetRequestIdLayer` and `PropagateRequestIdLayer`, provide this with structured, levelled logs. They are not part of the phone profile, and they work the same way: one layer creates the id, extensions carry it, and the outermost layer sees the final status.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test outermost` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    extract::Request,\n    middleware::{self, Next},\n    response::Response,\n    routing::get,\n    Extension, Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n#[derive(Clone)]\nstruct Locale(&'static str);\n\n// Middleware decides something once and hands it to handlers as an extension.\nasync fn pick_locale(mut request: Request, next: Next) -> Response {\n    let german = request.uri().path().starts_with(\"/de/\");\n    request\n        .extensions_mut()\n        .insert(Locale(if german { \"de\" } else { \"en\" }));\n    next.run(request).await\n}\n\nasync fn greet(Extension(Locale(locale)): Extension<Locale>) -> &'static str {\n    if locale == \"de\" {\n        \"Hallo\"\n    } else {\n        \"Hello\"\n    }\n}\n\nfn main() {\n    let app: Router = Router::new()\n        .route(\"/de/greet\", get(greet))\n        .route(\"/greet\", get(greet))\n        .layer(middleware::from_fn(pick_locale));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for uri in [\"/greet\", \"/de/greet\"] {\n            let request = Request::builder().uri(uri).body(Body::empty()).unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let body = to_bytes(response.into_body(), 1024).await.unwrap();\n            println!(\"{uri} -> {}\", String::from_utf8_lossy(&body));\n        }\n    });\n}\n",
+    "exampleCaption": "A from_fn middleware picks a locale once and inserts it as an extension; the handler extracts Extension<Locale> and greets in English or German.",
+    "practiceCode": "//! Lab: two middleware functions with shared state. One gives every request\n//! an id and hands it to handlers through request extensions; the other\n//! writes an access-log line for every response, including rejections.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::{Path, Request, State},\n    http::{HeaderValue, StatusCode},\n    middleware::{self, Next},\n    response::Response,\n    routing::get,\n    Extension, Router,\n};\nuse std::sync::atomic::{AtomicU32, Ordering};\nuse std::sync::{Arc, Mutex};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n#[derive(Clone, Debug)]\nstruct RequestId(String);\n\n#[derive(Clone, Default)]\nstruct Telemetry {\n    issued: Arc<AtomicU32>,\n    log: Arc<Mutex<Vec<String>>>,\n}\n\n/// A client's own id is kept when it is 1 to 32 letters, digits or '-'.\nfn acceptable(id: &str) -> bool {\n    (1..=32).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')\n}\n\n/// Reuses an acceptable incoming `x-request-id` or issues `req-N`, stores\n/// it in the request extensions and echoes it on the response.\nasync fn assign_id(\n    State(telemetry): State<Telemetry>,\n    mut request: Request,\n    next: Next,\n) -> Response {\n    // TODO: keep an acceptable incoming x-request-id, otherwise issue\n    // req-N from telemetry.issued (first is req-1); insert RequestId into\n    // request.extensions_mut(), run next, then set the response header.\n    todo!(\"assign and echo the request id\")\n}\n\n/// Appends `METHOD PATH STATUS id=ID` after the inner stack has answered.\nasync fn access_log(State(telemetry): State<Telemetry>, request: Request, next: Next) -> Response {\n    // TODO: note method, path and the RequestId from the extensions (\"-\" if\n    // none) before calling next; after it, push \"METHOD PATH STATUS id=ID\".\n    todo!(\"log one line per response\")\n}\n\nasync fn show_task(Path(id): Path<u32>, Extension(request): Extension<RequestId>) -> String {\n    format!(\"task {id} (request {})\", request.0)\n}\n\nasync fn not_found() -> (StatusCode, &'static str) {\n    (StatusCode::NOT_FOUND, \"no such page\")\n}\n\nfn routes() -> Router {\n    Router::new()\n        .route(\"/tasks/{id}\", get(show_task))\n        .fallback(not_found)\n}\n\nfn app(telemetry: Telemetry) -> Router {\n    // TODO: add access_log and assign_id with middleware::from_fn_with_state,\n    // in the order that lets access_log see the id.\n    let _ = telemetry;\n    routes()\n}\n\n/// Status, the x-request-id response header and the body text.\nasync fn send(app: &Router, uri: &str, id: Option<&str>) -> (u16, String, String) {\n    let mut request = Request::builder().uri(uri);\n    if let Some(id) = id {\n        request = request.header(\"x-request-id\", id);\n    }\n    let response = app\n        .clone()\n        .oneshot(request.body(Body::empty()).unwrap())\n        .await\n        .unwrap();\n    let status = response.status().as_u16();\n    let echoed = response\n        .headers()\n        .get(\"x-request-id\")\n        .map(|value| value.to_str().unwrap().to_owned())\n        .unwrap_or_default();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, echoed, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    let telemetry = Telemetry::default();\n    let too_long = \"x\".repeat(40);\n    run(async {\n        let app = app(telemetry.clone());\n        let checks = [\n            (\"/tasks/7\", None, 200, \"req-1\", \"task 7 (request req-1)\"),\n            (\n                \"/tasks/8\",\n                Some(\"abc-123\"),\n                200,\n                \"abc-123\",\n                \"task 8 (request abc-123)\",\n            ),\n            (\n                \"/tasks/9\",\n                Some(\"has space\"),\n                200,\n                \"req-2\",\n                \"task 9 (request req-2)\",\n            ),\n            (\n                \"/tasks/9\",\n                Some(too_long.as_str()),\n                200,\n                \"req-3\",\n                \"task 9 (request req-3)\",\n            ),\n            (\n                \"/tasks/abc\",\n                None,\n                400,\n                \"req-4\",\n                \"Invalid URL: Cannot parse `abc` to a `u32`\",\n            ),\n            (\"/missing\", None, 404, \"req-5\", \"no such page\"),\n        ];\n        for (uri, sent, status, echoed, body) in checks {\n            let actual = send(&app, uri, sent).await;\n            let expected = (status, echoed.to_owned(), body.to_owned());\n            assert_eq!(actual, expected, \"GET {uri} with id {sent:?}\");\n            println!(\"GET {uri} -> {} x-request-id: {}\", actual.0, actual.1);\n        }\n    });\n    let log = telemetry.log.lock().unwrap().clone();\n    let expected = [\n        \"GET /tasks/7 200 id=req-1\",\n        \"GET /tasks/8 200 id=abc-123\",\n        \"GET /tasks/9 200 id=req-2\",\n        \"GET /tasks/9 200 id=req-3\",\n        \"GET /tasks/abc 400 id=req-4\",\n        \"GET /missing 404 id=req-5\",\n    ];\n    assert_eq!(\n        log, expected,\n        \"one access-log line per request, with its id\"\n    );\n    for line in &log {\n        println!(\"log: {line}\");\n    }\n    println!(\"axum-request-id: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn ids_are_issued_in_order_and_echoed() {\n        let app = app(Telemetry::default());\n        run(async {\n            assert_eq!(send(&app, \"/tasks/1\", None).await.1, \"req-1\");\n            assert_eq!(send(&app, \"/tasks/2\", None).await.1, \"req-2\");\n        });\n    }\n\n    #[test]\n    fn the_log_sees_the_id_because_assign_id_is_outermost() {\n        let telemetry = Telemetry::default();\n        run(send(&app(telemetry.clone()), \"/nowhere\", None));\n        assert_eq!(\n            *telemetry.log.lock().unwrap(),\n            [\"GET /nowhere 404 id=req-1\"]\n        );\n    }\n\n    #[test]\n    fn without_the_middleware_the_extension_is_missing_and_the_answer_is_500() {\n        let (status, _, body) = run(send(&routes(), \"/tasks/1\", None));\n        assert_eq!(status, 500);\n        assert!(body.starts_with(\"Missing request extension\"), \"{body}\");\n    }\n}\n",
+    "task": "Implement `assign_id` (keep an acceptable incoming `x-request-id`, else issue req-N; insert `RequestId` into the request extensions; run the stack; set the response header) and `access_log` (read method, path and id before `next.run`, then push `METHOD PATH STATUS id=ID`), and add both to `app()` with `from_fn_with_state`, in the order that lets the log see the id. Run until `axum-request-id: all checks passed`.",
+    "success": "Six requests get the right ids, including a reused client id and two replaced invalid ones, the 400 and 404 answers are logged with their ids, and the three unit tests pass.",
+    "question": "`app()` is `routes().layer(from_fn_with_state(t.clone(), assign_id)).layer(from_fn_with_state(t, access_log))`. What does the access log write as the id?",
+    "answers": [
+      "The assigned id, because both layers wrap the same routes",
+      "id=-, because access_log is now outermost and runs before assign_id has inserted the id",
+      "Nothing: the program does not compile"
+    ],
+    "correctAnswer": 1,
+    "feedback": "The last layer is outermost. access_log reads the extensions before assign_id has run, so the id is missing; swap the two layers.",
+    "recall": [
+      {
+        "question": "A handler takes `Extension(id): Extension<RequestId>`, but no middleware inserts it. What does the client get?",
+        "answer": "500 Internal Server Error with the text Missing request extension: the extractor rejects because the server is misconfigured, and the handler never runs. The lab's third unit test checks exactly this."
+      },
+      {
+        "question": "Why does the access log record the 400 for GET /tasks/abc, even though no handler ran?",
+        "answer": "access_log wraps the whole router. It calls `next.run`, the `Path` rejection becomes the 400 response inside, and the log writes its line when that response comes back, whatever produced it."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Middleware can pass data to handlers only through global variables, and the order of layers does not matter.",
+    "correction": "Request extensions carry values inward for one request, and the last layer added is outermost, so the producer of a value must wrap its consumers.",
+    "traceSteps": [
+      {
+        "title": "Outermost",
+        "detail": "`assign_id` keeps or issues the id, inserts `RequestId` and later stamps the response header."
+      },
+      {
+        "title": "Inner",
+        "detail": "`access_log` reads method, path and id, waits for the response and appends its line."
+      },
+      {
+        "title": "Handler",
+        "detail": "`show_task` extracts `Extension<RequestId>`; rejections and the fallback are logged as well."
+      }
+    ],
+    "transferChallenge": "Measure each request with `std::time::Instant` in `access_log`, append the elapsed microseconds to the line, and write a test that checks only the shape of that field, since durations differ between runs.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Pagination: limit, offset and a next Link",
+        "concept": "Validate page parameters, clamp the slice, and link to the next page only when one exists"
+      },
+      {
+        "direction": "next",
+        "title": "Table-Driven API Tests That Catch Real Bugs",
+        "concept": "One case table, one runner, and mutants that prove the table is strong enough"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "middleware::from_fn_with_state",
+      "url": "https://docs.rs/axum/0.8.9/axum/middleware/fn.from_fn_with_state.html"
+    },
+    {
+      "title": "Extension",
+      "url": "https://docs.rs/axum/0.8.9/axum/struct.Extension.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-request-id.png",
+    "alt": "Diagram for Request IDs and an Access Log in Middleware: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A from_fn middleware picks a locale once and inserts it as an extension; the handler extracts Extension<Locale> and greets in English or German."
+  },
+  "contentDigest": "60caa2e13d01d6a34b5abf58c1e1b1cb34854161cba926fe11a2dc1a969d64e5"
+}
