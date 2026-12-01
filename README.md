@@ -29,6 +29,17 @@ The [Constellation Generator 1.0.4 verification](https://github.com/sergii-zibor
 
 The corrected Printing Values graphic has an editable SVG source at `artwork/print-formatting.svg`; `courses/basics/media/print-formatting.png` is its packaged raster export.
 
+## Tokio, SQLite and Axum 1.1.0 — 1 December 2026
+
+Thirty more lessons:
+- Tokio grows to 22, with Why Tokio, Shared State, and Fan-out, Pools and Retries.
+- SQLite grows to 21, with Why SQLite, pagination, joins, aggregates, CTEs, window
+  functions, views, triggers, JSON and FTS4.
+- Axum grows to 21, with Why Axum and a full in-memory API unit.
+
+Each course now opens with a "Why" lesson that compares it with the usual
+alternatives, using numbers measured on one Mac. [Changelog](CHANGELOG.md).
+
 ## Tokio, SQLite and Axum — 30 November 2026
 
 Three practical courses for building your own app, each with labs that run on the phone.

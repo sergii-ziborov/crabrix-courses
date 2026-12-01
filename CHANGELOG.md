@@ -1,3 +1,34 @@
+## 2026-12-01 — Tokio, SQLite and Axum 1.1.0: 30 more lessons
+
+Each of the three courses grows by ten lessons. All lesson IDs are unchanged, so
+progress carries over, and there is still no new capability or execution profile.
+- `tokio` 1.1.0, 22 lessons:
+  - "Why Tokio" with idle-task vs thread memory measured on an M4: 266–287 bytes
+    per task; macOS refuses the 6,144th thread;
+  - two new units, Shared State (Mutex across `.await`, RwLock, Notify, OnceCell)
+    and Fan-out, Pools and Retries;
+  - JoinSet failures and `recv_many` batching.
+  - 20 labs and 36 mutants verified natively and as wasm32-wasip1.
+- `sqlite` 1.1.0, 21 lessons:
+  - "Why SQLite" with measured insert and lookup costs;
+  - keyset pagination;
+  - Queries That Answer Questions: LEFT JOIN, GROUP BY/HAVING, recursive CTEs and
+    window functions;
+  - Features Inside the Database: views, triggers, JSON and FTS4.
+  - FTS5, VACUUM and WAL are blocked by the app's SQL authorizer, so they are
+    covered as reasoning only.
+  - 12 labs, 51 wrong solutions.
+- `axum` 1.1.0, 21 lessons:
+  - "Why Axum", comparing Axum with Express 5 and Next.js 15 on one endpoint;
+  - nest/merge, raw query validation, a custom `FromRequestParts` extractor,
+    body limits (413), content types (415/406);
+  - a new API unit: CRUD with 201/204/404/409, pagination, request IDs, and
+    table-driven tests.
+  - 18 Cargo labs, 19 wrong solutions, all inside the device profile (no serde).
+
+The non-bridge lesson count in the tests is now 863. Measurements and evidence are
+in each course's editorial folder.
+
 ## 2026-11-30 — Tokio in Practice, SQLite for Your App, and Axum
 
 Three new courses, 34 lessons (contentVersion 1.0.0, minimum app 1.1.8,
