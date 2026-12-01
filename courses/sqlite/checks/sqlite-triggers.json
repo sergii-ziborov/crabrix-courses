@@ -1,0 +1,57 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-triggers",
+    "patternID": "sqlite-triggers",
+    "projectName": "sqlite-triggers-lab",
+    "source": "/// One SQL script of CREATE TRIGGER statements for notes and note_history (see the\n/// lesson task). An edit of title or body bumps version and updated_at and keeps the\n/// old text in note_history; a delete keeps the last text; nothing else is recorded.\npub fn triggers_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\n/// A bound parameter: JSON text (bound as TEXT) or a JSON integer (bound as INTEGER).\n#[allow(dead_code)]\n#[derive(Clone, Copy)]\nenum V<'a> {\n    T(&'a str),\n    I(i64),\n}\n\nfn db(sql: &str, params: &[V], read_only: bool) -> String {\n    let values: Vec<String> = params\n        .iter()\n        .map(|value| match value {\n            V::T(text) => quote(text),\n            V::I(number) => number.to_string(),\n        })\n        .collect();\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        values.join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[V], oracle: &str) {\n    let actual = db(sql, params, true);\n    assert!(!failed(&actual), \"the query failed: {actual}\");\n    let expected = db(oracle, &[], true);\n    assert!(!failed(&expected), \"the oracle failed: {expected}\");\n    assert_eq!(actual, expected, \"query result differs from the independent oracle\");\n}\n\nconst STAMP: &str = \"'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'\";\nconst NOTES: &str = \"SELECT id, title, body, pinned, version FROM notes ORDER BY id\";\nconst HISTORY: &str = \"SELECT note_id, action, old_title, old_body, version FROM note_history ORDER BY id\";\n\n/// Classifies updated_at: 'old' is the fixture value, 'new' a timestamp in the contract's\n/// format written at or after the latest mark, 'earlier' a valid one written before it.\nfn stamps(oracle: &str) {\n    same(\n        &format!(\n            \"SELECT id, CASE WHEN updated_at = '2026-01-01T00:00:00.000Z' THEN 'old' \\\n             WHEN updated_at NOT GLOB {STAMP} THEN 'bad: ' || updated_at \\\n             WHEN updated_at >= (SELECT at FROM marks WHERE name = 'before') THEN 'new' ELSE 'earlier' END AS stamp \\\n             FROM notes ORDER BY id\"\n        ),\n        &[],\n        oracle,\n    );\n}\n\n/// Waits until SQLite's clock is past every stored updated_at, then records the time, so a\n/// row stamped by the next statement is 'new' and every other stamped row is 'earlier'.\nfn mark() {\n    let later = format!(\n        \"SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now') > (SELECT max(updated_at) FROM notes WHERE updated_at GLOB {STAMP}) AS later\"\n    );\n    let mut waited = 0;\n    while !db(&later, &[], true).contains(\"[[\\\"1\\\"]]\") {\n        waited += 1;\n        assert!(waited < 10_000, \"the clock did not advance\");\n    }\n    ok(\"INSERT OR REPLACE INTO marks VALUES ('before', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))\");\n}\n\nfn main() {\n    ok(\"CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', \\\n          pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)), version INTEGER NOT NULL DEFAULT 1, \\\n          updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'); \\\n        CREATE TABLE note_history(id INTEGER PRIMARY KEY, note_id INTEGER NOT NULL, \\\n          action TEXT NOT NULL CHECK (action IN ('update', 'delete')), old_title TEXT NOT NULL, old_body TEXT NOT NULL, \\\n          version INTEGER NOT NULL); \\\n        CREATE TABLE marks(name TEXT PRIMARY KEY, at TEXT NOT NULL); \\\n        INSERT INTO notes(id, title, body) VALUES (1, 'Groceries', 'milk, eggs'), (2, 'Trip plan', ''), (3, 'Ideas 🦀', 'it''s fine');\");\n    ok(solution::triggers_sql());\n\n    // An insert is not a change: no history row, version 1.\n    ok(\"INSERT INTO notes(id, title) VALUES (4, 'Draft')\");\n    same(HISTORY, &[], \"SELECT 0 AS note_id, 'x' AS action, 'x' AS old_title, 'x' AS old_body, 0 AS version WHERE 0\");\n\n    // A real edit bumps version and updated_at and keeps the old text.\n    mark();\n    ok(\"UPDATE notes SET title = 'Groceries for Sunday' WHERE id = 1\");\n    same(\n        NOTES,\n        &[],\n        \"SELECT 1 AS id, 'Groceries for Sunday' AS title, 'milk, eggs' AS body, 0 AS pinned, 2 AS version \\\n         UNION ALL SELECT 2, 'Trip plan', '', 0, 1 UNION ALL SELECT 3, 'Ideas 🦀', 'it''s fine', 0, 1 UNION ALL SELECT 4, 'Draft', '', 0, 1\",\n    );\n    same(HISTORY, &[], \"SELECT 1 AS note_id, 'update' AS action, 'Groceries' AS old_title, 'milk, eggs' AS old_body, 1 AS version\");\n    stamps(\"SELECT 1 AS id, 'new' AS stamp UNION ALL SELECT 2, 'old' UNION ALL SELECT 3, 'old' UNION ALL SELECT 4, 'old'\");\n\n    // Pinning is not an edit, and writing the same text again changes nothing.\n    mark();\n    ok(\"UPDATE notes SET pinned = 1 WHERE id = 2\");\n    ok(\"UPDATE notes SET title = title, body = body\");\n    same(\n        \"SELECT id, pinned, version FROM notes ORDER BY id\",\n        &[],\n        \"SELECT 1 AS id, 0 AS pinned, 2 AS version UNION ALL SELECT 2, 1, 1 UNION ALL SELECT 3, 0, 1 UNION ALL SELECT 4, 0, 1\",\n    );\n    same(\"SELECT count(*) AS n FROM note_history\", &[], \"SELECT 1 AS n\");\n    stamps(\"SELECT 1 AS id, 'earlier' AS stamp UNION ALL SELECT 2, 'old' UNION ALL SELECT 3, 'old' UNION ALL SELECT 4, 'old'\");\n\n    // One statement that edits two bodies writes two history rows.\n    mark();\n    ok(\"UPDATE notes SET body = 'eggs' WHERE id IN (1, 3)\");\n    stamps(\"SELECT 1 AS id, 'new' AS stamp UNION ALL SELECT 2, 'old' UNION ALL SELECT 3, 'new' UNION ALL SELECT 4, 'old'\");\n    // A change of case is a change; a delete keeps the last text; pinning and a title edit together count once.\n    mark();\n    ok(\"UPDATE notes SET title = 'draft' WHERE id = 4\");\n    ok(\"DELETE FROM notes WHERE id = 2\");\n    ok(\"UPDATE notes SET pinned = 1, title = 'Groceries' WHERE id = 1\");\n    same(\n        NOTES,\n        &[],\n        \"SELECT 1 AS id, 'Groceries' AS title, 'eggs' AS body, 1 AS pinned, 4 AS version \\\n         UNION ALL SELECT 3, 'Ideas 🦀', 'eggs', 0, 2 UNION ALL SELECT 4, 'draft', '', 0, 2\",\n    );\n    same(\n        HISTORY,\n        &[],\n        \"SELECT 1 AS note_id, 'update' AS action, 'Groceries' AS old_title, 'milk, eggs' AS old_body, 1 AS version \\\n         UNION ALL SELECT 1, 'update', 'Groceries for Sunday', 'milk, eggs', 2 \\\n         UNION ALL SELECT 3, 'update', 'Ideas 🦀', 'it''s fine', 1 \\\n         UNION ALL SELECT 4, 'update', 'Draft', '', 1 \\\n         UNION ALL SELECT 2, 'delete', 'Trip plan', '', 1 \\\n         UNION ALL SELECT 1, 'update', 'Groceries for Sunday', 'eggs', 3\",\n    );\n    stamps(\"SELECT 1 AS id, 'new' AS stamp UNION ALL SELECT 3, 'earlier' UNION ALL SELECT 4, 'new'\");\n    println!(\"PASS sqlite-triggers\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "UPDATE notes SET title = 'Groceries for Sunday' WHERE id = 1",
+        "expectedAnswer": "version 2, a fresh updated_at, history ('update', 'Groceries', 'milk, eggs', 1)"
+      },
+      {
+        "kind": "boundary",
+        "input": "UPDATE notes SET pinned = 1, then UPDATE notes SET title = title, body = body",
+        "expectedAnswer": "no version, updated_at or history change"
+      },
+      {
+        "kind": "semantic",
+        "input": "one UPDATE that edits two bodies",
+        "expectedAnswer": "two history rows, two new versions"
+      },
+      {
+        "kind": "semantic",
+        "input": "a change of case and a delete",
+        "expectedAnswer": "both recorded; the delete keeps the last text"
+      },
+      {
+        "kind": "adversarial",
+        "input": "an INSERT",
+        "expectedAnswer": "no history row"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-triggers\n",
+    "requiredSourceFragments": [
+      "pub fn triggers_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-triggers\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn triggers_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-keyset-pagination",
+  "parentID": "sqlite-indexes",
+  "order": 2,
+  "title": "Page with a Cursor, Not OFFSET",
+  "concept": "Keyset pagination with a row-value comparison, a unique tiebreaker and an index that delivers the order",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Ask for the next page with the sort key of the last row you showed, `WHERE (created_at, id) < (?1, ?2)`, instead of skipping rows with `OFFSET`; every page then costs the same and stays stable while rows are added.",
+    "rule": "Order by the screen's sort column plus a unique tiebreaker, remember both values of the last row as the cursor, ask for rows strictly after it with a row-value comparison in the same order, and let an index deliver that order.",
+    "explanation": "A feed shows the newest posts first, 20 at a time. The obvious query, `ORDER BY created_at DESC LIMIT 20 OFFSET 40`, has two problems. `OFFSET 40` does not jump anywhere: SQLite produces the first 40 rows and throws them away, so page 50 reads 1,000 rows to show 20. Worse, the page is defined by position. When a new post arrives while someone is reading, every row moves one place down, and the next page starts with the post they have just seen. A deleted post makes one row slip past unseen.\n\nKeyset pagination, also called cursor pagination, defines a page by where the last one ended. The screen keeps the sort key of the last row it showed and asks for rows strictly after it: `WHERE (created_at, id) < (?1, ?2) ORDER BY created_at DESC, id DESC LIMIT ?3`. New posts sort before the cursor and never push old ones forward, and a deleted row simply does not come back. The first page has no cursor, so it is the same query without the `WHERE`.\n\nThe tiebreaker is not optional. Five posts can share one `created_at`. With `WHERE created_at < ?1` alone, a page that ends in the middle of those five skips the rest of them, and `<=` repeats the ones already shown. Adding the unique `id` to the ORDER BY makes the order total, and the cursor must compare the same two columns in the same direction. `(created_at, id) < (?1, ?2)` is a row value: it compares `created_at` first and `id` only when the times are equal, exactly like a tuple comparison in Rust. The longer form `created_at < ?1 OR (created_at = ?1 AND id < ?2)` means the same thing.\n\nMake the index do the ordering. An index on `(created_at)` also stores each row's rowid, and `id INTEGER PRIMARY KEY` is the rowid, so its entries are already sorted by `(created_at, id)`. `EXPLAIN QUERY PLAN` then shows `SEARCH posts USING INDEX posts_by_created ((created_at,rowid)<(?,?))` for a later page and `SCAN posts USING INDEX posts_by_created` for the first one: SQLite walks the index backwards from the cursor and stops after `LIMIT` rows, without a `USE TEMP B-TREE FOR ORDER BY`. Sorting by an expression such as `datetime(created_at)` gives the same rows but defeats the index, and the plan shows a full scan and a sort again.\n\nSend each value with its real type. The cursor's `created_at` is text and its `id` and the page size are JSON numbers. A cursor is also something you can hand to a client, for example as an opaque `next` token in an API response, and the server decodes it back into the two values. Keyset pagination cannot jump to page 37, which is rarely what a feed or a search result needs anyway.\n\nTerminal practice: Build the lab's `posts` table in `feed.db` with the `WITH RECURSIVE` insert from the task, add the index and run the first page with literal values. Take `created_at` and `id` of its last row, run the next page with them, and compare with `LIMIT 12 OFFSET 12`. Then insert a post with a newer time and run both second-page queries again.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "const BY_OFFSET: &str = \"SELECT id, created_at FROM posts ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2\";\nconst BY_CURSOR: &str = \"SELECT id, created_at FROM posts WHERE (created_at, id) < (?1, ?2) ORDER BY created_at DESC, id DESC LIMIT ?3\";\n\n// Posts as (created_at, id), newest first, like the screen shows them.\nfn sorted(mut posts: Vec<(u32, u32)>) -> Vec<(u32, u32)> {\n    posts.sort_by(|a, b| b.cmp(a));\n    posts\n}\n\nfn main() {\n    println!(\"{BY_OFFSET}\\n{BY_CURSOR}\");\n    let mut posts = sorted(vec![(10, 1), (10, 2), (11, 3), (12, 4), (12, 5), (13, 6)]);\n    let page_one: Vec<_> = posts[..3].to_vec();\n    let cursor = *page_one.last().unwrap();\n\n    posts = sorted([posts, vec![(14, 7)]].concat()); // a new post arrives before page two\n\n    let by_offset: Vec<_> = posts.iter().skip(3).take(3).copied().collect();\n    let by_cursor: Vec<_> = posts.iter().filter(|p| **p < cursor).take(3).copied().collect();\n    println!(\"page one        {page_one:?}\");\n    println!(\"OFFSET 3        {by_offset:?}  <- repeats the last post of page one\");\n    println!(\"after {cursor:?}  {by_cursor:?}\");\n}\n",
+    "exampleCaption": "A new post arrives between two page loads: the OFFSET page repeats the last post of page one, while the cursor page continues where it stopped.",
+    "practiceCode": "/// The newest posts first. ?1 is the page size. Columns: id, created_at, title;\n/// ordered by created_at, newest first, and by id, highest first, among equal times.\npub fn first_page_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// The page after a cursor. ?1 and ?2 are created_at and id of the last row the\n/// screen shows, ?3 is the page size. Same columns and order as the first page.\npub fn next_page_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, return two SELECT statements for `posts (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, title TEXT NOT NULL)` with `CREATE INDEX posts_by_created ON posts (created_at)`. Both return `id, created_at, title`, newest first, and among equal `created_at` the higher `id` first. `first_page_sql` takes `?1`, the page size. `next_page_sql` takes `?1` and `?2`, the `created_at` and `id` of the last row on the previous page, and `?3`, the page size, and returns the rows strictly after that row in the same order. Neither plan may contain `TEMP B-TREE`, and the next page must `SEARCH` the index. The private caller fills the table with `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250) INSERT INTO posts SELECT i, printf('2026-03-01T10:%02d:00Z', (i * 37) % 50), 'post ' || i FROM n`.",
+    "success": "The private caller reads all 250 posts 12 at a time and gets each exactly once in order, keeps paging correctly after new posts arrive and an older one is deleted, gets empty pages after the end, and finds no sort in either plan.",
+    "question": "The screen shows posts ordered by `created_at DESC, id DESC`, and the last row on the page has `created_at = '2026-03-01T10:20:00Z'` and `id = 102`. Which condition selects the next page?",
+    "answers": [
+      "`WHERE created_at < '2026-03-01T10:20:00Z'`",
+      "`WHERE (created_at, id) < ('2026-03-01T10:20:00Z', 102)`",
+      "`WHERE id < 102`",
+      "`WHERE (created_at, id) <= ('2026-03-01T10:20:00Z', 102)`"
+    ],
+    "correctAnswer": 1,
+    "feedback": "The cursor compares the same columns as the ORDER BY, in the same direction, and strictly. The time alone skips other posts of the same minute, the id alone ignores the time order, and `<=` repeats the last row.",
+    "recall": [
+      {
+        "question": "Why does `LIMIT 20 OFFSET 1000` get slower as the user scrolls, while the cursor query does not?",
+        "answer": "OFFSET is not a jump: SQLite produces the 1,000 skipped rows and throws them away. The cursor query searches the index for the cursor position and reads only the 20 rows it returns."
+      },
+      {
+        "question": "What goes wrong with this next-page query when five posts share a `created_at`?",
+        "code": "SELECT id, created_at, title FROM posts\nWHERE created_at < ?1\nORDER BY created_at DESC, id DESC LIMIT ?3",
+        "answer": "A page that ends in the middle of those five posts skips the rest of them, because they are not strictly older than the cursor time. Compare `(created_at, id) < (?1, ?2)` so the unique id breaks the tie."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“A page is the next `LIMIT` rows after `OFFSET` n; that is what pagination means.”",
+    "correction": "OFFSET defines a page by position, which costs reading every skipped row and shifts when rows are added or deleted. A cursor defines it by the last row shown, which an index can find directly.",
+    "traceSteps": [
+      {
+        "title": "First page",
+        "detail": "`ORDER BY created_at DESC, id DESC LIMIT 12` walks `posts_by_created` backwards and stops after 12 entries."
+      },
+      {
+        "title": "Remember the cursor",
+        "detail": "The last row's `created_at` and `id` become `?1` and `?2` of the next request."
+      },
+      {
+        "title": "Continue",
+        "detail": "`(created_at, id) < (?1, ?2)` searches the index at the cursor, so new posts and deletions elsewhere do not move the page."
+      }
+    ],
+    "transferChallenge": "Your feed gains a filter `WHERE author_id = ?4`. Choose the index that keeps both pages free of a sort, write the next-page query, and check the plan in the terminal.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Choose a Composite Index",
+        "concept": "Equality columns first, then the sort column"
+      },
+      {
+        "direction": "previous",
+        "title": "Query the Right Rows in a Stable Order",
+        "concept": "Filter, join and order by the intended relationship"
+      },
+      {
+        "direction": "next",
+        "title": "LEFT JOIN, NULL and Counting Nothing",
+        "concept": "Keep rows without matches and count only what exists"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "Row values",
+      "url": "https://www.sqlite.org/rowvalue.html"
+    },
+    {
+      "title": "SELECT: LIMIT and OFFSET",
+      "url": "https://www.sqlite.org/lang_select.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-keyset-pagination.png",
+    "alt": "Diagram for Page with a Cursor, Not OFFSET: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A new post arrives between two page loads: the OFFSET page repeats the last post of page one, while the cursor page continues where it stopped."
+  },
+  "contentDigest": "f9f3930d1616203f40f43e732707e175744df43dc23e65456ef8702f383acbb4"
+}

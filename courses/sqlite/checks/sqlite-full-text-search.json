@@ -1,0 +1,61 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-full-text-search",
+    "patternID": "sqlite-full-text-search",
+    "projectName": "sqlite-full-text-search-lab",
+    "source": "/// One SQL script: an FTS4 index notes_fts over notes (title, body) that stores no\n/// copy of the text, the triggers that keep it in step with notes, and a rebuild that\n/// indexes the notes that already exist. See the lesson task.\npub fn search_setup_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// One SELECT: ids and titles of the notes whose index entry matches ?1, ordered by id.\npub fn search_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// Turns what a user typed into an FTS4 MATCH expression: every word becomes a prefix\n/// term and every word must match. None when the text contains no word at all.\npub fn match_expression(input: &str) -> Option<String> {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\n/// A bound parameter: JSON text (bound as TEXT) or a JSON integer (bound as INTEGER).\n#[allow(dead_code)]\n#[derive(Clone, Copy)]\nenum V<'a> {\n    T(&'a str),\n    I(i64),\n}\n\nfn db(sql: &str, params: &[V], read_only: bool) -> String {\n    let values: Vec<String> = params\n        .iter()\n        .map(|value| match value {\n            V::T(text) => quote(text),\n            V::I(number) => number.to_string(),\n        })\n        .collect();\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        values.join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[V], oracle: &str) {\n    let actual = db(sql, params, true);\n    assert!(!failed(&actual), \"the query failed: {actual}\");\n    let expected = db(oracle, &[], true);\n    assert!(!failed(&expected), \"the oracle failed: {expected}\");\n    assert_eq!(actual, expected, \"query result differs from the independent oracle\");\n}\n\nconst NONE: &str = \"SELECT 0 AS id, 'x' AS title WHERE 0\";\n\n/// Searches through the learner's MATCH expression and search query.\nfn search(input: &str, oracle: &str) {\n    let expression = solution::match_expression(input)\n        .unwrap_or_else(|| panic!(\"{input:?} has words, so it needs a MATCH expression\"));\n    same(solution::search_sql(), &[V::T(&expression)], oracle);\n}\n\n/// Index entries without the join: stale words of edited or deleted notes show up here.\nfn indexed(word: &str, oracle: &str) {\n    same(\n        &format!(\"SELECT docid AS id FROM notes_fts WHERE notes_fts MATCH '{word}' ORDER BY docid\"),\n        &[],\n        oracle,\n    );\n}\n\nfn main() {\n    ok(\"CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT ''); \\\n        INSERT INTO notes VALUES (1, 'SQLite database tips', 'Use an index for lookups'), \\\n          (2, 'Rust ownership', 'Borrowing rules and lifetimes'), (3, 'CAFÉ list', 'Best coffee in Lisbon'), \\\n          (4, 'Database backups', 'Copy the file while nothing writes');\");\n    ok(solution::search_setup_sql());\n\n    // Text without a single word needs no search at all.\n    for blank in [\"\", \"   \", \"\\\"--()*\", \"+ - !\"] {\n        assert!(solution::match_expression(blank).is_none(), \"{blank:?} has no words\");\n    }\n\n    // Notes that existed before the setup are found; words are prefixes, every word must match.\n    search(\"data\", \"SELECT 1 AS id, 'SQLite database tips' AS title UNION ALL SELECT 4, 'Database backups'\");\n    search(\"database tips\", \"SELECT 1 AS id, 'SQLite database tips' AS title\");\n    search(\"lookup sqlite\", \"SELECT 1 AS id, 'SQLite database tips' AS title\");\n    search(\"cafe\", \"SELECT 3 AS id, 'CAFÉ list' AS title\");\n    search(\"Café LISBON\", \"SELECT 3 AS id, 'CAFÉ list' AS title\");\n    search(\"ownership python\", NONE);\n\n    // Quotes, operators and punctuation typed by a user are searched as words, never as syntax.\n    search(\"\\\"rust\", \"SELECT 2 AS id, 'Rust ownership' AS title\");\n    search(\"rust OR\", NONE);\n    search(\"borrowing AND\", \"SELECT 2 AS id, 'Rust ownership' AS title\");\n    search(\"(own*) -lifetimes:\", \"SELECT 2 AS id, 'Rust ownership' AS title\");\n    search(\"NEAR\", NONE);\n    search(\"x'); DROP TABLE notes; --\", NONE);\n\n    // Inserts, edits and deletes reach the index through the triggers.\n    ok(\"INSERT INTO notes VALUES (5, 'Tokio channels', 'Bounded queues apply backpressure')\");\n    search(\"backpressure\", \"SELECT 5 AS id, 'Tokio channels' AS title\");\n    ok(\"UPDATE notes SET title = 'Rust borrowing', body = 'References and slices' WHERE id = 2\");\n    search(\"ownership\", NONE);\n    indexed(\"ownership\", \"SELECT 0 AS id WHERE 0\");\n    search(\"slices\", \"SELECT 2 AS id, 'Rust borrowing' AS title\");\n    ok(\"DELETE FROM notes WHERE id = 4\");\n    search(\"backups\", NONE);\n    indexed(\"backups\", \"SELECT 0 AS id WHERE 0\");\n    search(\"data\", \"SELECT 1 AS id, 'SQLite database tips' AS title\");\n    ok(\"UPDATE notes SET body = 'Use an index for every lookup' WHERE id = 1\");\n    search(\"every lookup\", \"SELECT 1 AS id, 'SQLite database tips' AS title\");\n    search(\"lookups\", NONE);\n    println!(\"PASS sqlite-full-text-search\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "search for data after the setup",
+        "expectedAnswer": "notes 1 and 4, which existed before the index"
+      },
+      {
+        "kind": "semantic",
+        "input": "database tips, lookup sqlite, cafe and Café LISBON",
+        "expectedAnswer": "every word must match as a prefix; case and accents are ignored"
+      },
+      {
+        "kind": "adversarial",
+        "input": "\"rust, rust OR, borrowing AND, (own*) -lifetimes:, NEAR and an injection-shaped text",
+        "expectedAnswer": "searched as words, never a syntax error"
+      },
+      {
+        "kind": "boundary",
+        "input": "empty text, spaces and punctuation only",
+        "expectedAnswer": "match_expression returns None"
+      },
+      {
+        "kind": "semantic",
+        "input": "insert, edit and delete notes",
+        "expectedAnswer": "new words are found, old words are gone from the index itself"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-full-text-search\n",
+    "requiredSourceFragments": [
+      "pub fn search_setup_sql",
+      "pub fn search_sql",
+      "pub fn match_expression"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-full-text-search\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn search_setup_sql",
+      "pub fn search_sql",
+      "pub fn match_expression"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-triggers",
+  "parentID": "sqlite-app-features",
+  "order": 1,
+  "title": "Triggers for updated_at and an Audit Trail",
+  "concept": "AFTER UPDATE OF, a WHEN guard, OLD and NEW, and triggers that cannot recurse",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "A trigger runs SQL inside the same statement that changed a row, so `updated_at`, a version number and an audit trail stay correct whoever writes: your program, the terminal or the database browser.",
+    "rule": "Fire on the columns that matter with `AFTER UPDATE OF col, …`, add `WHEN OLD.col IS NOT NEW.col` so a write of the same value does nothing, record `OLD` values for history, and never let a trigger's own UPDATE be able to fire it again.",
+    "explanation": "An app wants three things whenever a note's text changes: a new `updated_at`, a higher `version` for sync, and the previous text in a history table. Doing that in Rust works only for writes that go through that Rust code. The terminal, the database browser and next year's migration would skip it. A trigger is part of the schema, like a constraint, and runs for every writer: `CREATE TRIGGER notes_edit AFTER UPDATE OF title, body ON notes … BEGIN … END`. Its statements run inside the statement that fired it, so if one of them fails, the whole UPDATE fails and nothing is kept.\n\nInside the trigger, `OLD.title` is the value before the change and `NEW.title` the value after; an INSERT trigger has only `NEW`, a DELETE trigger only `OLD`. SQLite runs triggers once for each changed row, so one UPDATE that edits two notes writes two history rows. Every row changed by one statement sees the same `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, which gives ISO-8601 text with milliseconds that sorts correctly.\n\nFire only for real changes. `UPDATE OF title, body` fires when one of those columns appears in the SET clause, so toggling `pinned` does not fire it, but `UPDATE notes SET title = title` does, even though nothing changed. The guard `WHEN OLD.title IS NOT NEW.title OR OLD.body IS NOT NEW.body` skips such writes. Use `IS NOT` rather than `<>`: with a NULL on either side, `<>` gives NULL and the change would be missed, while `IS NOT` treats NULL as a value. A change of case, `Draft` to `draft`, is a change.\n\nThe trigger's own `UPDATE notes SET version = …, updated_at = …` is itself an update of `notes`. With recursive triggers off, SQLite's default, a trigger does not fire itself again from its own statements. The Crabrix host never switches them on and denies PRAGMA, but a desktop connection may run `PRAGMA recursive_triggers = ON`, and then a trigger declared `AFTER UPDATE ON notes` without a column list fires itself until SQLite stops with `too many levels of trigger recursion`. `AFTER UPDATE OF title, body` together with the WHEN guard is safe either way, because the inner update sets neither column.\n\nTwo more details. `RETURNING` on the UPDATE reports the row as the UPDATE itself left it, without the changes an AFTER trigger made, so `UPDATE … RETURNING version` shows the old version; read the row again when you need the stamped values. And `DROP TABLE` drops the table's triggers, so a rebuild migration must create them again, together with the indexes. Use a `BEFORE INSERT` trigger with `SELECT RAISE(ABORT, 'message')` when a rule needs other rows to check, as the daily limit in the transactions lesson did.\n\nTerminal practice: Create `notes` and `note_history` from the lab task in `app.db`, apply your triggers with `.read`, and run the updates from the task one at a time with `sqlite3 app.db \"UPDATE …\"`. After each, run `SELECT id, version, updated_at FROM notes` and `SELECT * FROM note_history`, then edit a note in the database browser's Data tab and check that the history records that edit too.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "const PRICE_TRIGGER: &str = \"\\\nCREATE TRIGGER products_price AFTER UPDATE OF price_cents ON products\nWHEN OLD.price_cents IS NOT NEW.price_cents\nBEGIN\n    INSERT INTO price_history (product_id, old_cents, new_cents)\n        VALUES (OLD.id, OLD.price_cents, NEW.price_cents);\n    UPDATE products SET changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n        WHERE id = OLD.id;\nEND;\";\n\n#[derive(Clone, Copy, Debug)]\nstruct Product {\n    price_cents: Option<i64>,\n    stock: i64,\n}\n\n// Which UPDATE statements fire the trigger: the column must be in the SET list\n// (UPDATE OF) and the WHEN condition must hold. IS NOT treats NULL as a value.\nfn fires(set_columns: &[&str], old: Product, new: Product) -> bool {\n    set_columns.contains(&\"price_cents\") && old.price_cents != new.price_cents\n}\n\nfn main() {\n    println!(\"{PRICE_TRIGGER}\");\n    let old = Product { price_cents: Some(500), stock: 3 };\n    let cases = [\n        (\"SET stock = 2\", vec![\"stock\"], Product { stock: 2, ..old }),\n        (\"SET price_cents = price_cents\", vec![\"price_cents\"], old),\n        (\"SET price_cents = 450\", vec![\"price_cents\"], Product { price_cents: Some(450), ..old }),\n        (\"SET price_cents = NULL\", vec![\"price_cents\"], Product { price_cents: None, ..old }),\n    ];\n    for (statement, columns, new) in cases {\n        println!(\"{statement:<30} stock {} fires: {}\", new.stock, fires(&columns, old, new));\n    }\n}\n",
+    "exampleCaption": "A price-history trigger for products, and a Rust model of which UPDATE statements fire it: the column must be in the SET list and the value must really change.",
+    "practiceCode": "/// One SQL script of CREATE TRIGGER statements for notes and note_history (see the\n/// lesson task). An edit of title or body bumps version and updated_at and keeps the\n/// old text in note_history; a delete keeps the last text; nothing else is recorded.\npub fn triggers_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, return one SQL script of `CREATE TRIGGER` statements for `notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)), version INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z')` and `note_history (id INTEGER PRIMARY KEY, note_id INTEGER NOT NULL, action TEXT NOT NULL CHECK (action IN ('update', 'delete')), old_title TEXT NOT NULL, old_body TEXT NOT NULL, version INTEGER NOT NULL)`. When an UPDATE changes `title` or `body` of a note (a new value different from the old one), set its `version` to the old version + 1 and its `updated_at` to `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, and insert `(note_id, 'update', old title, old body, old version)` into `note_history`. When a note is deleted, insert `(note_id, 'delete', old title, old body, old version)`. An UPDATE that changes only `pinned`, or writes the values a note already has, changes nothing else and records nothing; an INSERT records nothing.",
+    "success": "The private caller edits titles and bodies, pins a note, rewrites unchanged values, edits two notes in one statement, changes only the case of a title and deletes a note, and compares notes, history and the freshness of every `updated_at` with what each step must leave behind.",
+    "question": "A note's `pinned` flag changes with `UPDATE notes SET pinned = 1 WHERE id = 2`. Which trigger definition fires?",
+    "answers": [
+      "`AFTER UPDATE ON notes` without a WHEN clause",
+      "`AFTER UPDATE OF title, body ON notes`",
+      "`AFTER UPDATE OF title, body ON notes WHEN OLD.title IS NOT NEW.title OR OLD.body IS NOT NEW.body`",
+      "None of them, because pinning a note does not change the row"
+    ],
+    "correctAnswer": 0,
+    "feedback": "`UPDATE OF title, body` fires only when one of those columns is in the SET clause, so pinning does not fire the second and third. A trigger without a column list fires for every UPDATE of the table, including this one.",
+    "recall": [
+      {
+        "question": "Why write `WHEN OLD.title IS NOT NEW.title` instead of `WHEN OLD.title <> NEW.title`?",
+        "answer": "`<>` returns NULL when either side is NULL, and WHEN treats NULL as false, so a change to or from NULL would be missed. `IS NOT` compares NULL as an ordinary value."
+      },
+      {
+        "question": "On a desktop connection with `PRAGMA recursive_triggers = ON`, what happens when this trigger fires?",
+        "code": "CREATE TRIGGER stamp AFTER UPDATE ON notes\nBEGIN\n    UPDATE notes SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n    WHERE id = NEW.id;\nEND;",
+        "answer": "Its own UPDATE of `notes` fires it again, and again, until SQLite stops with `too many levels of trigger recursion` and the original statement fails. Fire on `UPDATE OF title, body` with a WHEN guard so the inner update cannot match."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“`AFTER UPDATE OF title` fires only when the title actually changes.”",
+    "correction": "It fires whenever `title` appears in the SET clause, even when the new value equals the old one. A WHEN clause comparing `OLD` and `NEW` decides whether anything changed.",
+    "traceSteps": [
+      {
+        "title": "Fire",
+        "detail": "`UPDATE notes SET title = 'Groceries for Sunday' WHERE id = 1` names `title`, so `notes_edit` is considered for row 1."
+      },
+      {
+        "title": "Guard",
+        "detail": "`OLD.title IS NOT NEW.title` is true; for `SET title = title` it would be false and nothing would happen."
+      },
+      {
+        "title": "Record",
+        "detail": "The trigger inserts the old text with version 1 into `note_history` and sets version 2 and a fresh `updated_at` on the note."
+      }
+    ],
+    "transferChallenge": "Add a `restore` script that takes a `note_history` id and writes its old title and body back to the note, and predict exactly which history rows and version numbers the restore itself creates.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Name a Query with a View",
+        "concept": "Views as stored queries, and how they survive migrations"
+      },
+      {
+        "direction": "previous",
+        "title": "All or Nothing: Transactions",
+        "concept": "BEGIN IMMEDIATE … COMMIT and rollback"
+      },
+      {
+        "direction": "next",
+        "title": "JSON Columns: ->>, json_each and an Index",
+        "concept": "Read, unnest and index JSON stored in a TEXT column"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "CREATE TRIGGER",
+      "url": "https://www.sqlite.org/lang_createtrigger.html"
+    },
+    {
+      "title": "RETURNING",
+      "url": "https://www.sqlite.org/lang_returning.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-triggers.png",
+    "alt": "Diagram for Triggers for updated_at and an Audit Trail: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A price-history trigger for products, and a Rust model of which UPDATE statements fire it: the column must be in the SET list and the value must really change."
+  },
+  "contentDigest": "f38ac9141dba252fd2c7a378df5303f539d38bbf4aafb8098a26c0e822c62dfc"
+}

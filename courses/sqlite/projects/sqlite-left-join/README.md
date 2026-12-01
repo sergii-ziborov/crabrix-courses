@@ -1,0 +1,7 @@
+# LEFT JOIN, NULL and Counting Nothing
+
+In `solution.rs`, return one SELECT for `people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`, `projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, archived INTEGER NOT NULL DEFAULT 0)` and `tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects (id), title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, due TEXT, assignee_id INTEGER REFERENCES people (id))`. `?1` is today as `YYYY-MM-DD` text. Return one row per project with `archived = 0`, including projects without tasks, ordered by `name`, with the columns `name`; `open_tasks`, the number of its tasks with `done = 0`; `overdue`, the open tasks whose `due` is before `?1` (a NULL `due` is never overdue); and `unassigned`, the open tasks whose `assignee_id` is NULL. Every count is 0, not NULL, when nothing qualifies. The fixture has the projects Garden, Move house (all tasks done), Novel (no tasks), Old site (archived) and Taxes.
+
+Success: The private caller compares your rows with literal results for two days and with a correlated-subquery oracle after adding projects and tasks, for days before, on and after due dates, and expects an empty result with the right columns when every project is archived.
+
+The private caller runs against a fresh SQLite database created for each graded run (execution profile sqlite-v1); it is never your project's database. Run the lab from the lesson; the verification caller is supplied by the installed course and is not part of this project.

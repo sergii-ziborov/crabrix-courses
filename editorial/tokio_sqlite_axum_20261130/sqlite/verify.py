@@ -39,6 +39,14 @@ LABS = {
     "sqlite-upsert": "sqlite-v1",
     "sqlite-migrate-v2": "sqlite-v1",
     "sqlite-composite-index": "sqlite-v1",
+    "sqlite-keyset-pagination": "sqlite-v1",
+    "sqlite-left-join": "sqlite-v1",
+    "sqlite-group-having": "sqlite-v1",
+    "sqlite-recursive-cte": "sqlite-v1",
+    "sqlite-window-functions": "sqlite-v1",
+    "sqlite-triggers": "sqlite-v1",
+    "sqlite-json": "sqlite-v1",
+    "sqlite-full-text-search": "sqlite-v1",
 }
 
 
