@@ -1,0 +1,80 @@
+{
+  "concept": "One job queue shared through a Mutex, cloned result senders, a JoinSet of workers, and the sender that ends collection",
+  "depth": {
+    "connections": [
+      {
+        "concept": "One sender, many receivers, a shared ring buffer, Lagged(n), and late subscribers",
+        "direction": "previous",
+        "title": "Fan-out with broadcast and Lagging Receivers"
+      },
+      {
+        "concept": "Transient and fatal failures, an attempt cap per call, a shared retry budget, and back-off counted in turns",
+        "direction": "next",
+        "title": "Retries with an Attempt Budget"
+      }
+    ],
+    "correction": "Workers overlap only if none of them holds the shared receiver's lock while working. Measure the peak number of busy workers; a lock held across processing turns the pool into one worker.",
+    "misconception": "A pool of three workers always processes three jobs at once.",
+    "traceSteps": [
+      {
+        "detail": "Three workers start, and the original result sender is dropped, so only the workers' clones remain.",
+        "title": "Start"
+      },
+      {
+        "detail": "Each worker locks, receives one job and releases the lock; all three are busy at once.",
+        "title": "Fan-out"
+      },
+      {
+        "detail": "Finished jobs go into the result queue, and the collector receives them in completion order.",
+        "title": "Fan-in"
+      },
+      {
+        "detail": "The feeder finishes, the workers see `None` and drop their senders, and the collector's `recv` returns `None`: 12 results.",
+        "title": "End"
+      }
+    ],
+    "transferChallenge": "Make one job in twelve fail. Decide whether the worker should send an error result, stop, or retry, and how `run_pool` reports which jobs failed without losing the results of the others."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-worker-pool",
+  "illustration": {
+    "alt": "Diagram for A Worker Pool: Fan-out and Fan-in: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Two workers share one receiver behind a mutex and send into clones of one result sender; collection ends once the original is dropped.",
+    "path": "media/tokio-worker-pool.png"
+  },
+  "minutes": 24,
+  "order": 1,
+  "parentID": "tokio-patterns",
+  "title": "A Worker Pool: Fan-out and Fan-in",
+  "writing": {
+    "answers": [
+      "Three, one per worker",
+      "It depends on the channel's capacity",
+      "None: the pool deadlocks at once",
+      "One: the first worker keeps the lock for its whole loop, so the others never reach `recv`"
+    ],
+    "correctAnswer": 3,
+    "exampleCaption": "Two workers share one receiver behind a mutex and send into clones of one result sender; collection ends once the original is dropped.",
+    "exampleCode": "use std::sync::Arc;\nuse tokio::runtime::Builder;\nuse tokio::sync::{Mutex, mpsc};\nuse tokio::task::{JoinSet, yield_now};\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (job_tx, job_rx) = mpsc::channel::<u32>(8);\n        let job_rx = Arc::new(Mutex::new(job_rx));\n        let (done_tx, mut done_rx) = mpsc::channel(8);\n        let mut workers = JoinSet::new();\n        for id in 0..2 {\n            let (jobs, done) = (job_rx.clone(), done_tx.clone());\n            workers.spawn(async move {\n                loop {\n                    let job = jobs.lock().await.recv().await; // guard dropped here\n                    let Some(job) = job else { break };\n                    yield_now().await; // the work, without the lock\n                    done.send((id, job * 10)).await.unwrap();\n                }\n            });\n        }\n        drop(done_tx); // only the workers' clones remain\n        for job in 1..=4 {\n            job_tx.send(job).await.unwrap();\n        }\n        drop(job_tx); // workers see None once the queue is empty\n        let mut total = 0;\n        while let Some((_, value)) = done_rx.recv().await {\n            total += value;\n        }\n        while workers.join_next().await.is_some() {}\n        println!(\"collected {total} from 2 workers\");\n    });\n}\n",
+    "explanation": "Fan-out: several workers take jobs from one queue, and each job goes to exactly one worker (unlike broadcast). An `mpsc::Receiver` cannot be cloned, so share it as `Arc<tokio::sync::Mutex<mpsc::Receiver<Job>>>`: a worker locks, awaits `recv`, and lets the guard go. Tokio's mutex is needed because the guard is held across `recv().await`, and its FIFO order hands jobs to idle workers fairly. Long-lived workers fit when each one holds something expensive (a connection, a large buffer, a parser); when every job can simply be its own task, the semaphore pattern from earlier in the course is enough.\n\nThe scope of the lock decides everything. `let job = jobs.lock().await.recv().await;` drops the guard at the end of the statement, so another worker can receive while this one processes. `let mut rx = jobs.lock().await;` followed by a loop that processes while `rx` is alive keeps the lock during the work: the other workers wait for it, and the pool runs one job at a time. Nothing fails and nothing warns; only a measurement such as the peak number of busy workers shows it.\n\nFan-in: every worker sends into a clone of one result `Sender`, and the collector loops on `recv` until it returns `None`, which happens only when every `Sender` has been dropped. The original `Sender`, still held by the function that created the workers, counts too. If it stays alive, collection never ends: the stuck-task bug from the debugging lesson, in a new place. Drop it right after handing out the clones. The workers end when the job queue returns `None` (its sender is dropped once the jobs are sent), and their result senders go with them.\n\nTwo more details keep the pool correct. A `JoinSet` owns the workers: join them after collecting, to get each worker's count and to see failures; dropping the set would abort them. And the jobs are sent from a separate feeder task. If the same code first sent all jobs and only then collected results, a full job queue and a full result queue could wait on each other: the workers block sending results nobody collects, and the sender blocks on a job queue nobody drains.\n\nThe lab runs 12 jobs on 3 workers; job `n` takes `n % 3 + 1` turns. Implement `worker` and `run_pool`. The assertions require every job exactly once with the right square, per-worker counts that add up to 12, every worker doing at least one job, and all three workers busy at the same moment. A watchdog reports a pool that never finishes.\n\nTerminal practice: `cargo test one_worker` runs a pool with one worker, which must keep the job order; `cargo test no_jobs` checks that an empty pool still ends. Then delete your `drop` of the original result sender, run, read the watchdog message, and restore it.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-worker-pool: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "The guard lives as long as `rx`, across every `process(job).await`. Lock inside the loop, receive, and let the guard drop before processing.",
+    "practiceCode": "async fn worker(\n    jobs: Arc<Mutex<Receiver<Job>>>,\n    out: Sender<Done>,\n) {\n    let mut rx = jobs.lock().await;\n    while let Some(job) = rx.recv().await {\n        let done = process(job).await;\n        out.send(done).await.unwrap();\n    }\n}",
+    "question": "Three workers run the practice `worker`. How many jobs are processed at the same time?",
+    "recall": [
+      {
+        "answer": "`recv` returns `None` only after every `Sender` is dropped. The workers drop their clones when they finish, but the original still exists, so the collector waits for a message nobody will send. Drop it after handing out the clones.",
+        "question": "Why does a fan-in collector wait forever when the function that spawned the workers keeps its result `Sender`?"
+      },
+      {
+        "answer": "Wrap it in `Arc<tokio::sync::Mutex<...>>`. Each worker locks, awaits `recv` and drops the guard in the same statement, so the next worker can receive while this one processes.",
+        "code": "let job = jobs.lock().await.recv().await;\nlet Some(job) = job else { return };\nprocess(job).await; // lock already released",
+        "question": "How do several workers share one `mpsc::Receiver`, and how long should each one hold it?"
+      }
+    ],
+    "rule": "Hold the shared receiver's lock only for `recv`, and drop the original result `Sender` once every worker has its clone.",
+    "success": "Run prints `12 results`, the jobs per worker, `peak busy 3` and `tokio-worker-pool: ok peak_busy=3`; all three tests pass.",
+    "summary": "Several workers take jobs from one queue and send results to one collector. Lock the queue only to receive, and drop your own result sender so collection can end.",
+    "task": "Implement `worker` (lock only to receive, process, send the result, count) and `run_pool` (channels, workers in a `JoinSet`, a feeder task, collection until `None`, then join). Run until it prints `tokio-worker-pool: ok`, then run `cargo test`."
+  },
+  "contentDigest": "e7dfe33acea732eced25fb0ba74a1948ef0675ebd829093efcc3c16963eb39cb"
+}

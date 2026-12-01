@@ -1,0 +1,80 @@
+{
+  "concept": "Result-returning tasks, join_next_with_id, fail-fast cancellation, and naming tasks by Id",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Completion order, cancellation, detached tasks and panics",
+        "direction": "previous",
+        "title": "Own Every Task: JoinHandle and JoinSet"
+      },
+      {
+        "concept": "mpsc::channel(capacity), try_send, capacity and Receiver::close",
+        "direction": "next",
+        "title": "A Bounded Queue and What Closing Means"
+      }
+    ],
+    "correction": "Abort is a request applied at each task's next poll. A task that already finished keeps its value, and every cancelled one reports a `JoinError` that you should drain and count.",
+    "misconception": "`abort_all()` stops every task at once, so their outcomes no longer matter.",
+    "traceSteps": [
+      {
+        "detail": "Five fetches start; `names` maps each `AbortHandle` id to its shard name.",
+        "title": "Spawn"
+      },
+      {
+        "detail": "`users` needs one extra turn and finishes first, so `values` gets `users` with 10.",
+        "title": "First value"
+      },
+      {
+        "detail": "`billing` returns `Err(Unavailable)` on its third poll; `gather` records it and calls `abort_all()`.",
+        "title": "First error"
+      },
+      {
+        "detail": "`orders`, `search` and `audit` are dropped at their next poll and arrive as cancelled `JoinError`s; only two fetches finished.",
+        "title": "Drain"
+      }
+    ],
+    "transferChallenge": "Write a best-effort variant: keep every successful value, collect all errors instead of aborting, and return both. Name one caller that wants fail-fast and one that wants best effort."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-joinset-failures",
+  "illustration": {
+    "alt": "Diagram for When a Task Fails: Errors, abort_all and AbortHandle: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Three tasks: one value, one error that triggers `abort_all`, and one cancellation reported by name through its task `Id`.",
+    "path": "media/tokio-joinset-failures.png"
+  },
+  "minutes": 22,
+  "order": 3,
+  "parentID": "tokio-runtime-tasks",
+  "title": "When a Task Fails: Errors, abort_all and AbortHandle",
+  "writing": {
+    "answers": [
+      "It was cancelled before it finished",
+      "It panicked",
+      "It ran to the end and returned its own error `e`",
+      "The set is empty"
+    ],
+    "correctAnswer": 2,
+    "exampleCaption": "Three tasks: one value, one error that triggers `abort_all`, and one cancellation reported by name through its task `Id`.",
+    "exampleCode": "use std::collections::HashMap;\nuse tokio::runtime::Builder;\nuse tokio::task::{JoinSet, yield_now};\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let mut set = JoinSet::new();\n        let mut names = HashMap::new();\n        for (name, turns, ok) in [(\"a\", 0, true), (\"b\", 1, false), (\"c\", 5, true)] {\n            let handle = set.spawn(async move {\n                for _ in 0..turns {\n                    yield_now().await;\n                }\n                if ok { Ok(turns) } else { Err(\"refused\") }\n            });\n            names.insert(handle.id(), name);\n        }\n        while let Some(joined) = set.join_next_with_id().await {\n            match joined {\n                Ok((id, Ok(value))) => println!(\"{} finished: {value}\", names[&id]),\n                Ok((id, Err(error))) => {\n                    println!(\"{} failed: {error}; aborting the rest\", names[&id]);\n                    set.abort_all();\n                }\n                Err(e) if e.is_cancelled() => println!(\"{} cancelled\", names[&e.id()]),\n                Err(e) => std::panic::resume_unwind(e.into_panic()),\n            }\n        }\n    });\n}\n",
+    "explanation": "A task that returns `Result<T, E>` gives `join_next` an `Option<Result<Result<T, E>, JoinError>>`: two layers that mean different things. The outer `Err(JoinError)` means the task never finished its body: it was cancelled, or (on a desktop) it panicked. The inner `Err(E)` means the task ran to the end and reported its own, expected failure. Handle them separately: your error type describes what went wrong in the work; `JoinError` describes what happened to the task.\n\nFail fast. When several fetches run in parallel and the result is useless without all of them, the first error should stop the rest instead of letting them finish work nobody will use. `set.abort_all()` marks every task still in the set. Each one is dropped the next time it would be polled, at its current `.await`; code between two awaits still completes. Keep calling `join_next` afterwards: every aborted task arrives as an `Err(JoinError)` whose `is_cancelled()` is true, and a task that finished just before the abort still delivers its value. Returning early instead drops the set, which aborts the tasks too, so nothing leaks, but you never learn which ones were cancelled. `shutdown().await` aborts and waits without reporting anything.\n\nResults arrive in completion order, so you need to know which task each one belongs to. `JoinSet::spawn` returns an `AbortHandle`, and `handle.id()` is the task's `tokio::task::Id`, unique among the tasks that are alive. Keep a map from `Id` to a name. `join_next_with_id` returns `(Id, value)` for a finished task, and `JoinError::id()` identifies a cancelled or panicked one. Inside a task, `tokio::task::id()` returns its own id.\n\nAn `AbortHandle` cancels one task without owning its result. `JoinHandle::abort_handle()` gives you one for a plain spawned task, so a supervisor can cancel a superseded search while another part of the program still awaits the `JoinHandle`. Aborting is a request: a task that already completed keeps its value, and `AbortHandle::is_finished()` tells you whether it has ended. Aborting a `JoinSet` task through its handle makes `join_next` report a cancelled `JoinError` for it.\n\nOn the device a panic aborts the whole program, so `is_panic()` never appears; failures you expect must be `Err` values returned by the task. On a desktop, re-raise a panic you did not expect with `std::panic::resume_unwind(error.into_panic())`, as the lab's last match arm does.\n\nThe lab fetches five shards with different numbers of scheduler turns: `users` 1, `billing` 2 (it fails), `orders` 4, `search` 6 and `audit` 8. Implement `gather`. On the current-thread scheduler `users` finishes first and `billing` fails next, so a correct `gather` reports one value, the `billing` error, and the other three as cancelled. The `finished` counter proves the aborted fetches never ran to the end.\n\nTerminal practice: `cargo test -- --list` lists the three tests; `cargo test first_error` runs only the fail-fast test. `grep -n \"abort\" src/main.rs` shows every place a task can be cancelled.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-joinset-failures: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "The outer `Ok` means the task finished its body; the inner `Err(e)` is the value it returned. Cancellations and panics arrive as the outer `Err(JoinError)`.",
+    "practiceCode": "let mut set = JoinSet::new();\nfor shard in shards {\n    set.spawn(fetch(shard));\n}\nwhile let Some(joined) = set.join_next().await {\n    let page = joined??; // what does each `?` unwrap?\n    merge(page);\n}\n// After an early return, what happens\n// to the fetches still running?",
+    "question": "A `JoinSet<Result<u32, MyError>>` yields `Some(Ok(Err(e)))`. What happened to that task?",
+    "recall": [
+      {
+        "answer": "Each aborted task then reports an `Err(JoinError)` whose `is_cancelled()` is true, and a task that finished just before the abort still delivers its value. Returning early drops the set, which aborts the tasks as well, but nothing tells you which were cancelled.",
+        "question": "After `abort_all()`, why keep calling `join_next` instead of returning?"
+      },
+      {
+        "answer": "Keep the `Id` of the `AbortHandle` that `spawn` returns, mapped to a name. `JoinError::id()` gives the cancelled or panicked task's id, and `join_next_with_id` gives the id of each finished task.",
+        "code": "let handle = set.spawn(fetch(shard));\nnames.insert(handle.id(), shard.name);\n// later, in the drain loop:\nErr(e) => println!(\"{} failed\", names[&e.id()]),",
+        "question": "How do you find out which task a `JoinError` belongs to?"
+      }
+    ],
+    "rule": "On the first task error, call `abort_all()` and keep draining: dropping the set also aborts, but only draining reports each cancellation.",
+    "success": "Run prints `users` 10, the `billing` error, `audit`, `orders` and `search` as cancelled, `finished 2`, and `tokio-joinset-failures: ok`; all three tests pass.",
+    "summary": "A task ends with a value, with its own error, or cancelled. Tell the three apart, stop the rest on the first error, and report which task did what.",
+    "task": "Implement `gather`: drain with `join_next_with_id`, keep each value with its shard name, record the first error and call `abort_all()`, and report every cancellation by name. Run until it prints `tokio-joinset-failures: ok`, then run `cargo test`."
+  },
+  "contentDigest": "005c60a095796104d09eb394920d83e40c837e14ba96816a0112f796d72b1332"
+}

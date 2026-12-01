@@ -50,6 +50,23 @@ MUTANTS = {
         ("one job holds both permits", "limit.clone().acquire_owned().await",
          "limit.clone().acquire_many_owned(2).await"),
     ],
+    "tokio-joinset-failures": [
+        ("keeps waiting for the others after an error", "                    set.abort_all();\n", ""),
+        ("returns at the first error without draining",
+         "                    report.failed = Some((names[&id], error));\n                    set.abort_all();\n",
+         "                    report.failed = Some((names[&id], error));\n                    return report;\n"),
+    ],
+    "tokio-channel-batching": [
+        ("buffer never cleared", "        buffer.clear();\n", ""),
+        ("limit ignored", "rx.recv_many(&mut buffer, limit)", "rx.recv_many(&mut buffer, 64)"),
+        ("only full batches are written",
+         "        store.write(&buffer).await;\n        buffer.clear();\n",
+         "        if buffer.len() >= limit {\n            store.write(&buffer).await;\n            buffer.clear();\n        }\n"),
+        ("a short batch treated as the end of the stream",
+         "    while rx.recv_many(&mut buffer, limit).await > 0 {\n        store.write(&buffer).await;\n        buffer.clear();\n    }\n",
+         "    loop {\n        let n = rx.recv_many(&mut buffer, limit).await;\n        store.write(&buffer).await;\n"
+         "        buffer.clear();\n        if n < limit {\n            break;\n        }\n    }\n"),
+    ],
     "tokio-watch-shutdown": [
         ("returns on stop without draining",
          "    while let Some(message) = rx.recv().await {\n        done.push(message);\n    }\n", ""),
@@ -57,6 +74,68 @@ MUTANTS = {
          "    while let Some(message)"),
     ],
     "tokio-cancel-safety": [],
+    "tokio-mutex-across-await": [
+        ("guard dropped before the audit",
+         "    let mut guard = ledger.lock().await;\n    guard.balance = audit(guard.balance, amount).await;\n",
+         "    let balance = ledger.lock().await.balance;\n    let approved = audit(balance, amount).await;\n"
+         "    let mut guard = ledger.lock().await;\n    guard.balance = approved;\n"),
+        ("skips the deposit when the lock is busy",
+         "    let mut guard = ledger.lock().await;\n    guard.balance = audit(guard.balance, amount).await;\n    guard.history.push(id);\n",
+         "    if let Ok(mut guard) = ledger.try_lock() {\n        guard.balance = audit(guard.balance, amount).await;\n"
+         "        guard.history.push(id);\n    }\n"),
+    ],
+    "tokio-rwlock-config": [
+        ("update split into two write sections",
+         "    let mut guard = config.write().await;\n    guard.version = version;\n    guard.limit = validate(version).await;\n",
+         "    config.write().await.version = version;\n    let limit = validate(version).await;\n"
+         "    config.write().await.limit = limit;\n"),
+        ("handlers take the exclusive lock", "    let guard = config.read().await;\n",
+         "    let guard = config.write().await;\n"),
+    ],
+    "tokio-notify-wakeups": [
+        ("waits before checking the list",
+         "        loop {\n            if let Some(job)",
+         "        loop {\n            self.wake.notified().await;\n            if let Some(job)"),
+        ("gives up when the list is momentarily empty",
+         "            self.wake.notified().await;\n        }\n", "            return None;\n        }\n"),
+        ("closed flag checked before the list",
+         "            if let Some(job) = self.queue.lock().unwrap().pop_front() {\n                return Some(job);\n            }\n"
+         "            if self.closed.load(Ordering::SeqCst) {\n                return None;\n            }\n",
+         "            if self.closed.load(Ordering::SeqCst) {\n                return None;\n            }\n"
+         "            if let Some(job) = self.queue.lock().unwrap().pop_front() {\n                return Some(job);\n            }\n"),
+    ],
+    "tokio-once-cell-init": [
+        ("checks, then connects (stampede)",
+         "    cell.get_or_try_init(|| connector.connect()).await.cloned()\n",
+         "    if let Some(client) = cell.get() {\n        return Ok(client.clone());\n    }\n"
+         "    let client = connector.connect().await?;\n    let _ = cell.set(client.clone());\n    Ok(client)\n"),
+        ("unwraps inside get_or_init",
+         "    cell.get_or_try_init(|| connector.connect()).await.cloned()\n",
+         "    Ok(cell\n        .get_or_init(|| async { connector.connect().await.unwrap() })\n        .await\n        .clone())\n"),
+    ],
+    "tokio-broadcast-fanout": [
+        ("lag treated as the end of the stream",
+         "            Err(RecvError::Lagged(skipped)) => seen.skipped += skipped,\n            Err(RecvError::Closed) => return seen,\n",
+         "            Err(_) => return seen,\n"),
+        ("skipped messages not counted",
+         "            Err(RecvError::Lagged(skipped)) => seen.skipped += skipped,\n",
+         "            Err(RecvError::Lagged(_)) => {}\n"),
+    ],
+    "tokio-worker-pool": [
+        ("guard held while processing", "        let next = jobs.lock().await.recv().await;\n",
+         "        let mut queue = jobs.lock().await;\n        let next = queue.recv().await;\n"),
+        ("the original result Sender is kept", "    drop(result_tx);\n", ""),
+    ],
+    "tokio-retry-budget": [
+        ("every failure retried",
+         "            Err(Failure::Fatal) => return Err(CallError::Fatal),\n            Err(Failure::Transient) => {\n",
+         "            Err(_) => {\n"),
+        ("budget ignored",
+         "                let Ok(permit) = budget.try_acquire() else {\n                    return Err(CallError::GaveUp { attempts });\n"
+         "                };\n                permit.forget();\n", ""),
+        ("permit returned instead of spent", "                permit.forget();\n", ""),
+        ("one attempt too many", "                if attempts == MAX_ATTEMPTS {\n", "                if attempts > MAX_ATTEMPTS {\n"),
+    ],
     "tokio-blocking-in-async": [
         ("chunks without yielding",
          "        acc = part.iter().fold(acc, |acc, &v| mix(acc, v));\n        yield_now().await;\n",
