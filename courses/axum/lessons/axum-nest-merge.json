@@ -1,0 +1,84 @@
+{
+  "id": "axum-nest-merge",
+  "parentID": "axum-routing",
+  "order": 3,
+  "title": "Nested Routers, merge and API Prefixes",
+  "concept": "nest mounts a router under a prefix; merge joins routers at the same level",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Split an app into small routers, mount the API under /api/v1 with `nest`, join routers with `merge`, and give each area its own fallback.",
+    "rule": "nest adds a prefix and strips it before the inner router matches; merge combines routes at the same level; the nearest fallback answers unknown paths.",
+    "explanation": "Large applications are built from small routers. `Router::merge(other)` copies another router's routes into this one at the same level: its /health stays /health. `Router::nest(\"/api/v1\", api)` mounts a whole router under a prefix: its /tasks becomes /api/v1/tasks. Write nested routes relative to their mount point, so the same `task_routes()` could later be mounted under /api/v2 as well. Repeating the prefix inside the nested router, /api/v1/tasks under /api/v1, produces /api/v1/api/v1/tasks, a path nobody requests; that is this lab's wrong variant.\n\n`nest` strips the prefix before the inner router sees the request. A handler that extracts `Uri` in `task_routes()` receives /7 for GET /api/v1/tasks/7, which keeps nested routers independent of where they are mounted. On desktop the `original-uri` feature, on by default, adds the `OriginalUri` extractor with the full path for logs and links; this profile leaves it off. A prefix may contain captures: under `nest(\"/users/{user}\", user_routes())` the inner handler extracts `Path<String>` for the user, and a nested route with its own capture takes a tuple such as `Path<(String, u32)>`, in prefix order.\n\nMatching keeps its exact rules across a nest. A nested router's \"/\" route answers the bare prefix, so /api/v1/tasks reaches `list_tasks`, but /api/v1/tasks/ with a trailing slash is a different path and does not. In Axum 0.8 `nest(\"/\", ..)` panics with Nesting at the root is no longer supported; use `merge` for that. Merging two routers that register the same method on the same path panics with an overlapping-route message, and so does merging two routers that both have a fallback.\n\nFallbacks are scoped. A fallback set on the nested API router answers unknown paths under /api/v1, including paths inside its own nested routers such as /api/v1/tasks/7/notes, while the outer fallback answers everything else, such as /api/v2/tasks or /about. An API can then return its own 404 body (often JSON on desktop) while the website keeps its own page. A wrong method is not a fallback case: POST /api/v1/tasks matched a path, so the method router answers 405 with an `allow` header. `Router::method_not_allowed_fallback` replaces that 405 body for a whole router and keeps the `allow` header.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test fallback` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    http::{Request, Uri},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nfn main() {\n    // nest adds a prefix and strips it again before the inner router matches.\n    let v2 = Router::new().route(\n        \"/items\",\n        get(|uri: Uri| async move { format!(\"v2 saw {uri}\") }),\n    );\n    // merge combines routes at the same level, with no prefix.\n    let admin = Router::new().route(\"/admin/ping\", get(|| async { \"pong\" }));\n    let app: Router = Router::new().nest(\"/v2\", v2).merge(admin);\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for path in [\"/v2/items\", \"/admin/ping\", \"/items\"] {\n            let request = Request::builder().uri(path).body(Body::empty()).unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let status = response.status();\n            let body = to_bytes(response.into_body(), 1024).await.unwrap();\n            println!(\"{path} -> {status} {}\", String::from_utf8_lossy(&body));\n        }\n    });\n}\n",
+    "exampleCaption": "nest strips the /v2 prefix before the inner handler sees the path, merge keeps /admin/ping unchanged, and /items without the prefix is 404.",
+    "practiceCode": "//! Lab: mount routers under a prefix with `nest`, combine routers side by\n//! side with `merge`, and give the API its own fallback.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::Path,\n    http::{Request, StatusCode, Uri},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n/// Task routes, written relative to wherever they are mounted.\nfn task_routes() -> Router {\n    Router::new()\n        .route(\"/\", get(list_tasks))\n        .route(\"/{id}\", get(show_task))\n}\n\nasync fn list_tasks(uri: Uri) -> String {\n    format!(\"all tasks (handler saw {})\", uri.path())\n}\n\nasync fn show_task(Path(id): Path<u32>, uri: Uri) -> String {\n    format!(\"task {id} (handler saw {})\", uri.path())\n}\n\n/// One user's routes; `{user}` is captured by the prefix they are nested under.\nfn user_routes() -> Router {\n    Router::new().route(\"/tasks\", get(user_tasks))\n}\n\nasync fn user_tasks(Path(user): Path<String>) -> String {\n    format!(\"tasks of {user}\")\n}\n\nfn health_routes() -> Router {\n    Router::new().route(\"/health\", get(|| async { \"ok\" }))\n}\n\nasync fn api_not_found() -> (StatusCode, &'static str) {\n    (StatusCode::NOT_FOUND, \"unknown API endpoint\")\n}\n\nasync fn page_not_found() -> (StatusCode, &'static str) {\n    (StatusCode::NOT_FOUND, \"page not found\")\n}\n\n/// The versioned API: tasks under /tasks, one user's tasks under\n/// /users/{user}, and a fallback for unknown API paths.\nfn api() -> Router {\n    // TODO: nest task_routes() under /tasks and user_routes() under\n    // /users/{user}, then make api_not_found this router's fallback.\n    todo!(\"build the API router\")\n}\n\nfn app() -> Router {\n    // TODO: mount api() under /api/v1 with `nest`; health stays merged.\n    Router::new()\n        .merge(health_routes())\n        .fallback(page_not_found)\n}\n\nasync fn send(app: &Router, method: &str, uri: &str) -> (StatusCode, String) {\n    let request = Request::builder()\n        .method(method)\n        .uri(uri)\n        .body(Body::empty())\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    run(async {\n        let app = app();\n        let checks = [\n            (\"GET\", \"/health\", StatusCode::OK, \"ok\"),\n            (\n                \"GET\",\n                \"/api/v1/tasks\",\n                StatusCode::OK,\n                \"all tasks (handler saw /)\",\n            ),\n            (\n                \"GET\",\n                \"/api/v1/tasks/7\",\n                StatusCode::OK,\n                \"task 7 (handler saw /7)\",\n            ),\n            (\n                \"GET\",\n                \"/api/v1/users/ann/tasks\",\n                StatusCode::OK,\n                \"tasks of ann\",\n            ),\n            (\n                \"GET\",\n                \"/api/v1/projects\",\n                StatusCode::NOT_FOUND,\n                \"unknown API endpoint\",\n            ),\n            (\n                \"GET\",\n                \"/api/v1/tasks/7/notes\",\n                StatusCode::NOT_FOUND,\n                \"unknown API endpoint\",\n            ),\n            (\n                \"GET\",\n                \"/api/v2/tasks\",\n                StatusCode::NOT_FOUND,\n                \"page not found\",\n            ),\n            (\"GET\", \"/about\", StatusCode::NOT_FOUND, \"page not found\"),\n            (\"POST\", \"/api/v1/tasks\", StatusCode::METHOD_NOT_ALLOWED, \"\"),\n        ];\n        for (method, uri, status, body) in checks {\n            let actual = send(&app, method, uri).await;\n            assert_eq!(actual, (status, body.to_owned()), \"{method} {uri}\");\n            println!(\"{method} {uri} -> {} {}\", actual.0, actual.1);\n        }\n    });\n    println!(\"axum-nest-merge: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn nested_handlers_see_the_path_below_the_prefix() {\n        assert_eq!(\n            run(send(&app(), \"GET\", \"/api/v1/tasks/7\")),\n            (StatusCode::OK, \"task 7 (handler saw /7)\".to_owned())\n        );\n    }\n\n    #[test]\n    fn each_area_has_its_own_fallback() {\n        let app = app();\n        assert_eq!(\n            run(send(&app, \"GET\", \"/api/v1/nope\")).1,\n            \"unknown API endpoint\"\n        );\n        assert_eq!(run(send(&app, \"GET\", \"/nope\")).1, \"page not found\");\n    }\n}\n",
+    "task": "Implement `api()`: nest `task_routes()` under /tasks and `user_routes()` under /users/{user}, with `api_not_found` as its fallback. Then mount it in `app()` with `.nest(\"/api/v1\", api())`. Run until `axum-nest-merge: all checks passed` appears, then run `cargo test`.",
+    "success": "All nine checks pass: handlers see the path below their prefix, the user capture reaches the nested handler, each area answers its own 404 text, and both unit tests pass.",
+    "question": "`task_routes()` has `.route(\"/{id}\", get(show))` and is mounted with `.nest(\"/api/v1/tasks\", task_routes())`. Which path does the handler's `Uri` extractor see for GET /api/v1/tasks/7?",
+    "answers": [
+      "/api/v1/tasks/7",
+      "/7",
+      "/tasks/7"
+    ],
+    "correctAnswer": 1,
+    "feedback": "`nest` strips the prefix before the inner router matches, so handlers see the path relative to their mount point. The full path needs `OriginalUri`, a default desktop feature.",
+    "recall": [
+      {
+        "question": "health_routes() registers /health. What is the difference between `.merge(health_routes())` and `.nest(\"/health\", health_routes())`?",
+        "answer": "merge copies the routes at the same level, so the path stays /health. nest adds the prefix, so the route becomes /health/health, and its handler sees /health after the prefix is stripped."
+      },
+      {
+        "question": "The API router nested at /api/v1 has its own fallback, and the app has another. Which one answers GET /api/v1/projects, and which GET /api/v2/tasks?",
+        "answer": "/api/v1/projects is under the nested API, so the API's fallback answers it. /api/v2/tasks matches no nest prefix, so the app's own fallback answers."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "A nested router must spell out its full path, including the prefix it is mounted under.",
+    "correction": "Nested routes are written relative to their mount point; `nest` adds the prefix and strips it again before the inner router matches.",
+    "traceSteps": [
+      {
+        "title": "Prefix",
+        "detail": "/api/v1/tasks/7 matches the /api/v1 nest, so the API router sees /tasks/7."
+      },
+      {
+        "title": "Inner match",
+        "detail": "The /tasks nest strips again; `task_routes()` matches /{id} and `Path<u32>` parses 7."
+      },
+      {
+        "title": "Fallbacks",
+        "detail": "Unknown paths under /api/v1 reach `api_not_found`; everything else reaches `page_not_found`."
+      }
+    ],
+    "transferChallenge": "Add an `api_v2()` that reuses `task_routes()` but has different user routes, mount it under /api/v2, and write a test proving that /api/v1 and /api/v2 answer the same task while their fallbacks stay separate.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "How Captures and Wildcards Match a Path",
+        "concept": "Static segments beat captures, captures beat wildcards, then the method decides"
+      },
+      {
+        "direction": "next",
+        "title": "Typed Path, Body and Query Extractors",
+        "concept": "Extractors parse the request before the handler body runs"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "Router::nest",
+      "url": "https://docs.rs/axum/0.8.9/axum/struct.Router.html#method.nest"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-nest-merge.png",
+    "alt": "Diagram for Nested Routers, merge and API Prefixes: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "nest strips the /v2 prefix before the inner handler sees the path, merge keeps /admin/ping unchanged, and /items without the prefix is 404."
+  },
+  "contentDigest": "ed144a95d6ad7ddcff18befaa39796ad16bc0d21fd429c71429b649f03f3718f"
+}
