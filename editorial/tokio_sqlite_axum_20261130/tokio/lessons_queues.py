@@ -1,4 +1,4 @@
-"""Unit 2: a bounded queue, measured backpressure, and a concurrency limit."""
+"""Unit 2: a bounded queue, measured backpressure, a concurrency limit, and batching."""
 
 BOUNDED_CHANNEL = {
     "id": "tokio-bounded-channel",
@@ -243,4 +243,76 @@ for job in jobs {           // 10_000 jobs
     "transfer": "Make `process_all` close the semaphore after the third item and predict the results, the peak and the number of free permits at the end. Then explain how a closed semaphore differs from a closed channel as a stop signal.",
 }
 
-LESSONS = [BOUNDED_CHANNEL, MEASURE_BACKPRESSURE, SEMAPHORE_CONCURRENCY]
+CHANNEL_BATCHING = {
+    "id": "tokio-channel-batching",
+    "lab": True,
+    "title": "Batching Messages with recv_many",
+    "concept": "recv_many, a batch limit, a buffer that is appended to, and the last partial batch",
+    "minutes": 18,
+    "summary": "When every write costs a round trip, take everything already queued, up to a limit, and write it as one batch. `recv_many` does the waiting and the counting.",
+    "rule": "Batch with `recv_many(&mut buffer, limit)`: write what it returns, clear the buffer, and stop only when it returns 0.",
+    "explanation": [
+        "Many destinations charge per call, not per item: a database insert, a network flush, a log write, a disk sync. A consumer that writes one message per call pays that round trip every time and falls behind a fast producer; one that writes many messages per call pays it once per batch. In the lab one store write costs two scheduler turns whether it carries one event or five.",
+        "`Receiver::recv_many(&mut buffer, limit)` waits until at least one message is queued, then moves every message already queued, up to `limit`, onto the end of `buffer`, and returns how many it added. It returns 0 only when the channel is closed and empty (or when `limit` is 0). Like `recv`, it is cancel-safe: messages are either moved into your buffer or stay in the queue. It never waits to fill a batch, so the batch size follows the backlog: under light load each event is written almost at once, and under pressure batches grow to `limit`. Without timers, that is the behaviour you want.",
+        "Four mistakes are common. `recv_many` appends and never replaces, so a loop that forgets `buffer.clear()` writes every earlier event again. Passing a huge limit makes a single write unbounded, which a destination may reject (a statement with too many parameters, a message above a size limit). Treating a short batch as the end of the stream stops the consumer while producers are still sending: a short batch only means the queue was empty for a moment. And writing only full batches loses the tail: when the producers finish, the last partial batch must still be written.",
+        "On a desktop you would add a time bound as well: flush when the batch is full or when, say, 10 ms have passed since its first event, using `tokio::time` with `select!`. The device profile has no timers, so the lab flushes whenever the queue is momentarily empty, which `recv_many` gives you for free. Batching does not replace the bound from earlier lessons: the channel's capacity still caps memory, and batching only changes how quickly the consumer drains it.",
+        "In the lab a producer sends 23 events into a queue of 8 and pauses for six turns after every seventh. Implement `write_batches`. A correct solution stores the 23 events in order in 7 writes of sizes `[5, 2, 5, 2, 5, 2, 2]`: full batches while a backlog exists, short ones after each pause. The assertions require every event exactly once and in order, no batch above 5, and fewer than half as many writes as events. A watchdog reports a writer that never stops.",
+        "Terminal practice: `cargo run` prints the batch sizes; `cargo test backlog` runs the test in which ten queued events become batches of 4, 4 and 2. Change `LIMIT` to 1 and run: one write per event, and the round-trip assertion fails; restore it.",
+    ],
+    "example": """use tokio::runtime::Builder;
+use tokio::sync::mpsc;
+
+fn main() {
+    let rt = Builder::new_current_thread().build().unwrap();
+    rt.block_on(async {
+        let (tx, mut rx) = mpsc::channel(16);
+        for event in 0..7u32 {
+            tx.send(event).await.unwrap();
+        }
+        drop(tx); // closed: recv_many returns 0 once the queue is drained
+        let mut buffer = Vec::with_capacity(3);
+        while rx.recv_many(&mut buffer, 3).await > 0 {
+            println!("write {buffer:?}"); // one round trip per batch
+            buffer.clear(); // recv_many appends: start the next batch empty
+        }
+    });
+}
+""",
+    "example_caption": "Seven queued events become three writes of at most three; the short last batch is still written, and `clear` keeps batches apart.",
+    "practice": """let mut rows = Vec::new();
+loop {
+    let n = rx.recv_many(&mut rows, 100).await;
+    if n < 100 {
+        break; // nothing more to come?
+    }
+    db.insert_all(&rows).await?;
+}""",
+    "task": "Implement `write_batches`: loop on `recv_many` with the given limit, write each batch with `store.write`, clear the buffer, and stop when it returns 0. Run until it prints `tokio-channel-batching: ok`, then run `cargo test`.",
+    "success": "Run prints `23 events in 7 writes, sizes [5, 2, 5, 2, 5, 2, 2]` and `tokio-channel-batching: ok writes=7`; all three tests pass.",
+    "question": "`rx.recv_many(&mut buffer, 5).await` returns 2. What do you know?",
+    "answers": [
+        "The channel is closed and those were the last two messages",
+        "Two messages were queued when it ran; more may still arrive, so keep receiving",
+        "Three messages were lost",
+        "The next call will wait until five messages are queued",
+    ],
+    "correct": 1,
+    "feedback": "`recv_many` waits only for the first message, then takes what is already queued. A short batch means the queue was briefly empty; only 0 means closed and drained.",
+    "recall": [
+        {"question": "What does `recv_many` do with the buffer you pass in, and which bug follows from it?",
+         "answer": "It appends the received messages and returns how many it added. If you do not `clear()` the buffer after writing a batch, the next write repeats every earlier event."},
+        {"question": "Without timers, when does a `recv_many` batcher write a batch smaller than its limit, and why is that useful?",
+         "answer": "Whenever fewer messages are queued than the limit. Under light load each event is written almost at once, and under pressure batches grow to the limit with fewer round trips. On a desktop you would add a flush deadline with `tokio::time`."},
+    ],
+    "misconception": "A batch smaller than the limit means the stream has ended.",
+    "correction": "It means the queue was empty for a moment. Only `recv_many` returning 0 means the channel is closed and drained.",
+    "trace": [
+        ("Burst", "Events 0 to 6 arrive faster than the store writes, so a backlog builds in the queue."),
+        ("Full batch", "`recv_many` moves five queued events at once; one write stores `[0, 1, 2, 3, 4]`."),
+        ("Short batch", "The producer pauses; only 5 and 6 are queued, so the next write carries two events."),
+        ("Close", "The producer ends, the last short batch is written, and `recv_many` returns 0: 23 events in 7 writes."),
+    ],
+    "transfer": "Your store accepts at most 100 rows per insert and you can afford 10 ms of delay. Sketch the desktop version with `tokio::time::interval` and `select!`, and say what the device version does instead when the queue is empty.",
+}
+
+LESSONS = [BOUNDED_CHANNEL, MEASURE_BACKPRESSURE, SEMAPHORE_CONCURRENCY, CHANNEL_BATCHING]

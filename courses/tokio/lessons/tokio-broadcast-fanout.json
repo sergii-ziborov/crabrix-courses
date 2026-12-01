@@ -1,0 +1,79 @@
+{
+  "concept": "One sender, many receivers, a shared ring buffer, Lagged(n), and late subscribers",
+  "depth": {
+    "connections": [
+      {
+        "concept": "get_or_try_init, one initializer at a time, failures that are not cached, and the stampede it prevents",
+        "direction": "previous",
+        "title": "Initialize Once for Many Callers: OnceCell"
+      },
+      {
+        "concept": "One job queue shared through a Mutex, cloned result senders, a JoinSet of workers, and the sender that ends collection",
+        "direction": "next",
+        "title": "A Worker Pool: Fan-out and Fan-in"
+      }
+    ],
+    "correction": "That loop also stops at the first `Lagged`. Match `Lagged(n)` separately, account for the gap, and stop only on `Closed`.",
+    "misconception": "`while let Ok(event) = rx.recv().await` processes a broadcast stream until it ends.",
+    "traceSteps": [
+      {
+        "detail": "The publisher sends two ticks per turn into a four-slot ring and never waits.",
+        "title": "Publish"
+      },
+      {
+        "detail": "The fast subscriber reads each pair as it arrives and receives all 12 ticks.",
+        "title": "Fast"
+      },
+      {
+        "detail": "The slow one spends three turns per tick; when it returns, older ticks are gone: `Lagged(3)`, then it continues at 4.",
+        "title": "Lag"
+      },
+      {
+        "detail": "It ends with `[0, 4, 8, 9, 10, 11]` and 6 skipped: 6 plus 6 is 12, nothing unexplained.",
+        "title": "Account"
+      }
+    ],
+    "transferChallenge": "Turn the slow subscriber into a cache that must never serve stale entries. Decide what it should do on `Lagged(n)` instead of counting, and when you would give it its own `mpsc` queue instead."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-broadcast-fanout",
+  "illustration": {
+    "alt": "Diagram for Fan-out with broadcast and Lagging Receivers: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The fast receiver reads each tick as it is sent; the slow one finds two ticks overwritten, gets `Lagged(2)`, and continues with 3 and 4.",
+    "path": "media/tokio-broadcast-fanout.png"
+  },
+  "minutes": 20,
+  "order": 0,
+  "parentID": "tokio-patterns",
+  "title": "Fan-out with broadcast and Lagging Receivers",
+  "writing": {
+    "answers": [
+      "Three values were overwritten before it read them; it is still subscribed, and the next `recv` returns the oldest value still buffered",
+      "The channel is closed, so the subscriber should stop",
+      "The sender waited three times for this subscriber",
+      "The next three values will be delivered twice"
+    ],
+    "correctAnswer": 0,
+    "exampleCaption": "The fast receiver reads each tick as it is sent; the slow one finds two ticks overwritten, gets `Lagged(2)`, and continues with 3 and 4.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::broadcast::{self, error::RecvError};\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (tx, mut slow) = broadcast::channel(2);\n        let mut fast = tx.subscribe();\n        for tick in 1..=4 {\n            tx.send(tick).unwrap(); // never waits, even when full\n            assert_eq!(fast.recv().await.unwrap(), tick);\n        }\n        drop(tx);\n        loop {\n            match slow.recv().await {\n                Ok(tick) => println!(\"slow got {tick}\"),\n                Err(RecvError::Lagged(n)) => println!(\"slow skipped {n}\"),\n                Err(RecvError::Closed) => break,\n            }\n        }\n    });\n}\n",
+    "explanation": "`broadcast::channel(capacity)` returns a `Sender` and a first `Receiver`; `tx.subscribe()` creates more receivers, and senders can be cloned. Every receiver gets every value sent after it subscribed, so the value type must be `Clone`. Typical uses: price ticks, chat rooms, cache invalidations, configuration-change events. Compare the other channels: with `mpsc` each message goes to exactly one consumer; with `watch` receivers see only the latest value.\n\nThe buffer is one ring of `capacity` slots shared by all receivers, and `send` never waits. When the ring is full, the oldest value is overwritten even if a slow receiver has not read it yet. So a broadcast channel gives no backpressure: the fastest producer is never slowed by the slowest subscriber. `send` returns `Err` only when no receiver exists at all, and `receiver_count()` tells you how many there are.\n\nA receiver that fell behind gets `Err(RecvError::Lagged(n))` from its next `recv`: `n` values it will never see. Tokio documents that its cursor then moves to the oldest value still retained, so the following `recv` returns that value. A lag is not the end: the receiver is still subscribed. `Err(RecvError::Closed)` means every sender is gone and the buffer is drained. The common loop `while let Ok(event) = rx.recv().await` treats both errors alike and silently stops a slow subscriber at its first lag.\n\nWhat to do with a lag depends on what the messages mean. For ticks or metrics, count the gap and continue. For cache invalidations, a gap means you may have missed a change, so clear the whole cache or reload the state from its source. If one consumer must see every message, broadcast is the wrong tool for it: give it its own bounded `mpsc` queue. Size the capacity for the longest pause a subscriber may take.\n\n`subscribe()` starts at the next value sent; values already in the buffer are not delivered to the new receiver. When a new subscriber needs the current state as well, pair the broadcast with a snapshot (a `watch` channel, or a read of the shared state) taken right after subscribing. `Receiver::resubscribe()` creates another receiver that starts at the newest position.\n\nIn the lab one publisher sends 12 ticks into a buffer of 4 and yields after every second one. A fast subscriber does no work, a slow one spends three turns per tick, and a late one subscribes after three turns. Implement `consume`. The fast subscriber must receive all 12, the slow one must lag and still finish with tick 11, its received and skipped counts must add up to 12, and the late one must start mid-stream.\n\nTerminal practice: `cargo run` prints what each subscriber saw; `cargo test behind_the_buffer` runs the test with a buffer of 2 and five ticks. Change the capacity in `scenario` from 4 to 16 and run: the slow subscriber no longer lags and the lag assertion fails; restore it.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-broadcast-fanout: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "`Lagged` reports a gap, not an end. The sender never waits for slow receivers; only `Closed` means every sender is gone.",
+    "practiceCode": "let mut rx = invalidations.subscribe();\ntokio::spawn(async move {\n    while let Ok(key) = rx.recv().await {\n        cache.remove(&key);\n        cache.reload(&key).await;\n    }\n});",
+    "question": "A subscriber's `recv` returns `Err(RecvError::Lagged(3))`. What is true?",
+    "recall": [
+      {
+        "answer": "`send` never waits: a full ring buffer overwrites its oldest value. A subscriber that fell behind gets `Err(Lagged(n))` with the number it missed, then continues from the oldest value still buffered.",
+        "question": "Why does a broadcast channel give no backpressure, and what does a slow subscriber see instead?"
+      },
+      {
+        "answer": "Only values sent after it subscribed; earlier values still in the buffer are not delivered to it. When a new subscriber also needs the current state, pair the broadcast with a snapshot such as a `watch` channel.",
+        "question": "What does a receiver created with `subscribe()` after ten sends receive?"
+      }
+    ],
+    "rule": "A broadcast sender never waits: treat `Lagged(n)` as a counted gap and keep receiving; only `Closed` ends a subscriber.",
+    "success": "Run prints all 12 ticks for the fast subscriber, `[0, 4, 8, 9, 10, 11]` with 6 skipped for the slow one, ticks from 8 for the late one, and `tokio-broadcast-fanout: ok skipped=6`.",
+    "summary": "A `broadcast` channel gives every subscriber its own copy of every message, as long as it keeps up. A slow subscriber gets `Lagged(n)` and must account for the gap.",
+    "task": "Implement `consume`: push received ticks and spend `work` turns on each, add `n` to `skipped` on `Lagged(n)` and keep going, and return on `Closed`. Run until it prints `tokio-broadcast-fanout: ok`, then run `cargo test`."
+  },
+  "contentDigest": "ee01a62d3c0983b7e0d59f559e29fbb488d174adfc1959f2cd491ca9a91e1cbf"
+}

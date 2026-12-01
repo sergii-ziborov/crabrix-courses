@@ -1,0 +1,79 @@
+{
+  "concept": "Where Tokio sits in a Rust service, what a task costs next to a thread, and work that does not belong in async",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Why async needs an executor",
+        "direction": "previous",
+        "title": "Runtimes"
+      },
+      {
+        "concept": "Builder::new_current_thread, block_on, and when a spawned task runs",
+        "direction": "next",
+        "title": "The Runtime You Build Yourself"
+      }
+    ],
+    "correction": "Async lets one thread wait for many things at once. CPU-bound work needs cores: run it on a blocking pool or rayon and await the result.",
+    "misconception": "Async makes code faster, so CPU-heavy work should be async too.",
+    "traceSteps": [
+      {
+        "detail": "The example spawns 10,000 tasks; each waits in `wait_for` as a small state machine, not as a thread with its own stack.",
+        "title": "Spawn"
+      },
+      {
+        "detail": "In the desktop benchmark, 10,000 idle tasks added 2.7 MiB of resident memory; 5,000 idle threads added 90.9 MiB.",
+        "title": "Measure"
+      },
+      {
+        "detail": "macOS refused the 6,144th thread of one process, while 1,000,000 tasks started in 145 ms.",
+        "title": "Limit"
+      },
+      {
+        "detail": "`send(true)` wakes every task, `join_next` collects 10,000 results, and one thread did all of it.",
+        "title": "Release"
+      }
+    ],
+    "transferChallenge": "List what one request in a service you know does. Mark each step as waiting (network, database, another service) or computing (hashing, parsing, compressing), decide which steps stay in the Tokio task and which move to a blocking pool, and estimate how many idle connections the service must hold."
+  },
+  "exerciseKind": "planned",
+  "id": "tokio-why-tokio",
+  "illustration": {
+    "alt": "Diagram for Why Tokio, and When Not to Use Async: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Ten thousand tasks wait for one signal on a single thread; one `send(true)` releases them all and `join_next` collects every result.",
+    "path": "media/tokio-why-tokio.png"
+  },
+  "minutes": 15,
+  "order": 0,
+  "parentID": "tokio-runtime-tasks",
+  "title": "Why Tokio, and When Not to Use Async",
+  "writing": {
+    "answers": [
+      "Nothing: Tokio preempts the handler, so other requests keep flowing",
+      "Wrap the hash in `tokio::spawn`, so it runs as its own task",
+      "Run the hash on a blocking thread pool (`spawn_blocking` or rayon) and await the result, so the runtime's workers keep serving requests",
+      "Move the service to async-std, which runs CPU work on separate threads automatically"
+    ],
+    "correctAnswer": 2,
+    "exampleCaption": "Ten thousand tasks wait for one signal on a single thread; one `send(true)` releases them all and `join_next` collects every result.",
+    "exampleCode": "use std::sync::Arc;\nuse tokio::runtime::Builder;\nuse tokio::sync::watch;\nuse tokio::task::JoinSet;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let (open, gate) = watch::channel(false);\n        let gate = Arc::new(gate);\n        let mut tasks = JoinSet::new();\n        for id in 0..10_000u32 {\n            let mut gate = gate.as_ref().clone();\n            // A small state machine on the heap, not a thread with a stack.\n            tasks.spawn(async move {\n                let _ = gate.wait_for(|open| *open).await;\n                id % 7\n            });\n        }\n        println!(\"{} tasks waiting on one thread\", tasks.len());\n        open.send(true).unwrap();\n        let mut checksum = 0;\n        while let Some(done) = tasks.join_next().await {\n            checksum += done.unwrap();\n        }\n        println!(\"all released, checksum {checksum}\");\n    });\n}\n",
+    "explanation": "This is a reading lesson. Its example runs on the device, but there is no project to change: read the measurements, compare them with what you know from other languages, and answer the question.\n\nRust's `async fn` compiles to a future: a state machine that does nothing until something polls it. The language and the standard library ship no runtime that polls futures, waits for sockets or keeps timers. Tokio is that runtime: a scheduler that runs futures as tasks, drivers for network I/O and timers, and the coordination primitives this course uses (channels, `Semaphore`, `Mutex`, `Notify`). On the device you use only its scheduler and `sync` module; a server additionally uses its I/O driver, timers and worker threads.\n\nYou rarely call Tokio directly in a web service, yet almost everything runs on it. Axum's default `tokio` feature enables Tokio's `net` and `rt` features and hyper-util, so `axum::serve` accepts connections as Tokio tasks. Hyper, the HTTP implementation under Axum, reqwest and Tonic, is runtime-agnostic through its own executor traits; hyper-util supplies the Tokio side. Tonic describes itself as built on the Tokio stack with an HTTP/2 implementation based on hyper, reqwest's async client uses Tokio, and sqlx runs on Tokio with its `runtime-tokio` feature. Every request handler is therefore a Tokio task, and everything in this course (bounded queues, locks across `.await`, cancellation, blocking code) applies to it directly.\n\nWhat does a task cost? A desktop benchmark in this course's editorial folder spawned idle units that each wait for one release signal, and read the process's resident memory with `ps` (Apple M4, macOS 27.2, Rust 1.99, Tokio 1.54.1 release build, median of five runs). On a current-thread runtime, 10,000 idle Tokio tasks added 2.7 MiB; 100,000 added 26.2 MiB; 1,000,000 added 262.5 MiB and started in 145 ms. That is 266 to 287 bytes per task in every run configuration, including the `JoinHandle` kept for each, and the multi-thread runtime gave the same figures within a few percent. Idle OS threads cost about 19 KB of resident memory each: 1,000 threads added 18.3 MiB and 5,000 added 90.9 MiB. 10,000 threads could not be measured at all: macOS refused the 6,144th thread of the process (`kern.num_taskthreads` is 6144 on that machine) after 6,143 had started. Each thread also reserves a 2 MiB stack of address space, Rust's default, which resident memory does not count until it is touched. Per waiting unit, the task was roughly 70 times smaller.\n\nThe difference comes from the design. A task is a heap-allocated state machine as large as the future's state at its widest await, plus a small header; a thread is a kernel object with its own stack. That is why a server keeps one task per connection, even with 100,000 mostly idle connections. A second measurement on the same Mac on 1 December 2026 compared a small Axum service on Tokio with a Next.js 15 server, each serving one JSON endpoint (ab, 20,000 requests, concurrency 50): Axum used 2.9 MB idle and 3.1 MB under load against 180 MB and 288 MB, served 21,176 requests per second against 1,845, and used 0.68 s of CPU against 9.42 s. Read it for what it is: the per-request overhead of two runtimes on one endpoint and one machine, not a verdict on what each framework offers.\n\nHow Tokio compares, in claims you can check. smol describes itself as \"a small and fast async runtime\" assembled from smaller crates; libraries written against Tokio's types need Tokio, and smol's README points to the async-compat adapter for them, so in practice the ecosystem you use decides. async-std has been discontinued: its README says to use smol instead, so new code should not start on it. Node.js runs JavaScript callbacks on one event loop thread and uses libuv's worker pool for file system calls, `dns.lookup` and some crypto and zlib work, so a CPU-heavy callback delays every request in that process; Tokio's default runtime runs tasks on one worker thread per core. Go schedules goroutines onto OS threads with small, growable stacks, and since Go 1.14 it can preempt a goroutine that loops without function calls. Tokio cannot: scheduling is cooperative, and a task gives its worker back only at an `.await` that waits.\n\nWhen not to use async: CPU-bound work gains nothing from it. Hashing passwords, resizing images, compressing, parsing a large file or running a simulation need CPU cores, not waiting. Inside a Tokio service, run such work on `spawn_blocking` (desktop), a rayon pool or a dedicated thread, and await the result over a `oneshot`. A command-line tool that does one thing at a time, or a program with a handful of connections, is often simpler with plain threads. And a library with only blocking calls (`std::fs`, a synchronous database driver) must be called from a blocking thread, not from a task. Async pays off when most of the time is spent waiting on many things at once.\n\nThe device profile of this course uses only the current-thread scheduler and `sync`: no I/O driver, no timers, no worker threads. What you practise in the labs (when a task runs, what an `.await` gives back, how waiting is bounded) is exactly how handler tasks behave on a server, minus the parallelism.",
+    "feedback": "Async helps while waiting, not while computing. A task that computes for 50 ms holds a worker for 50 ms, and `tokio::spawn` only moves it to another worker; a blocking pool keeps the async workers free.",
+    "practiceCode": "async fn upload(body: Bytes) -> Json<Thumb> {\n    let image = decode(&body);       // 40 ms of CPU\n    let thumb = resize(&image, 128); // 25 ms of CPU\n    store.put(&thumb).await;         // network: waits\n    Json(thumb)\n}",
+    "question": "An Axum handler hashes every uploaded password with a memory-hard function that takes about 50 ms of CPU. What should change?",
+    "recall": [
+      {
+        "answer": "The tasks added about 2.7 MiB of resident memory, under 300 bytes each. Idle threads cost about 19 KB each (90.9 MiB for 5,000), and macOS refused the 6,144th thread of the process, so 10,000 threads could not be started at all.",
+        "question": "On the measured Apple M4, what did 10,000 idle Tokio tasks cost, and what happened with 10,000 OS threads?"
+      },
+      {
+        "answer": "Axum's `serve` (through hyper-util), Tonic, reqwest's async client and sqlx with `runtime-tokio` all run as Tokio tasks. A handler that blocks or computes for long between awaits holds a runtime worker and delays other requests.",
+        "question": "Which parts of a typical Rust web stack run on Tokio, and what does that mean for handler code?"
+      }
+    ],
+    "rule": "Use async for many things that wait at once; move CPU-bound work to threads, and keep tasks short between awaits.",
+    "success": "You can say what Tokio adds to Rust, quote what an idle task and an idle thread cost on the measured Mac, and name the work that belongs off the async workers.",
+    "summary": "Tokio is the runtime under most Rust network services. A waiting task costs a few hundred bytes, a thread tens of kilobytes; neither makes CPU-bound work faster.",
+    "task": "Read the measurements and comparisons, then answer the question. For extra practice, mark each line of the practice code as waiting or computing and decide where each part should run."
+  },
+  "contentDigest": "449b9d397c92effb05042616b94bd98da738900e000fff2f7259b9d5ac909e1e"
+}

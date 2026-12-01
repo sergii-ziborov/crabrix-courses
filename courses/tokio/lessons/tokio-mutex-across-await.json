@@ -1,0 +1,80 @@
+{
+  "concept": "Lost updates at await points, a tokio::sync::Mutex guard across .await, and std::sync::Mutex for short sections",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Cooperative scheduling, heartbeat traces, chunked work with yield_now, desktop spawn_blocking",
+        "direction": "previous",
+        "title": "Blocking Code Stalls a Current-Thread Runtime"
+      },
+      {
+        "concept": "Read and write guards, updates nobody sees half of, and Tokio's fair, write-preferring queue",
+        "direction": "next",
+        "title": "Many Readers, One Writer: RwLock"
+      }
+    ],
+    "correction": "Tasks interleave at every `.await`. A read-modify-write that awaits in the middle loses updates on one thread just as it would on many.",
+    "misconception": "On a single-thread runtime there are no races, so locks only matter with threads.",
+    "traceSteps": [
+      {
+        "detail": "Each `deposit_racy` locks, reads 0 and releases before awaiting `audit`, so all five tasks hold the same stale balance.",
+        "title": "Racy reads"
+      },
+      {
+        "detail": "Each one writes 0 plus 10; the final balance is 10 and four deposits are gone.",
+        "title": "Last write wins"
+      },
+      {
+        "detail": "In `deposit`, task 1 keeps the guard across `audit`; tasks 2 to 5 wait in `lock()` in arrival order.",
+        "title": "Held guard"
+      },
+      {
+        "detail": "Each deposit sees the previous balance: 10, 20, 30, 40, 50, with history `[1, 2, 3, 4, 5]`.",
+        "title": "Result"
+      }
+    ],
+    "transferChallenge": "Make the audit take ten turns and count how long deposit 5 waits. Then redesign `deposit` so the audit runs without the lock and the write checks that the balance is unchanged, retrying otherwise. Compare both designs under five concurrent deposits."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-mutex-across-await",
+  "illustration": {
+    "alt": "Diagram for Which Mutex? Holding a Lock Across .await: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A standard mutex counts hits with no await inside; a Tokio mutex keeps pick, confirm and record together, so no two guests get the same seat.",
+    "path": "media/tokio-mutex-across-await.png"
+  },
+  "minutes": 22,
+  "order": 0,
+  "parentID": "tokio-shared-state",
+  "title": "Which Mutex? Holding a Lock Across .await",
+  "writing": {
+    "answers": [
+      "50: with one thread, nothing can interleave",
+      "10: every task reads 0 before any of them writes, so four deposits are lost",
+      "It does not compile",
+      "It deadlocks"
+    ],
+    "correctAnswer": 1,
+    "exampleCaption": "A standard mutex counts hits with no await inside; a Tokio mutex keeps pick, confirm and record together, so no two guests get the same seat.",
+    "exampleCode": "use std::sync::Arc;\nuse tokio::runtime::Builder;\nuse tokio::sync::Mutex;\nuse tokio::task::{JoinSet, yield_now};\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let hits = Arc::new(std::sync::Mutex::new(0u32)); // no await inside\n        let seats = Arc::new(Mutex::new(Vec::new())); // held across an await\n        let mut set = JoinSet::new();\n        for guest in [\"ana\", \"bo\", \"cy\"] {\n            let (hits, seats) = (hits.clone(), seats.clone());\n            set.spawn(async move {\n                *hits.lock().unwrap() += 1; // guard dropped at the semicolon\n                let mut taken = seats.lock().await;\n                let seat = taken.len() + 1;\n                yield_now().await; // confirm with a payment service\n                taken.push((guest, seat));\n            });\n        }\n        while let Some(done) = set.join_next().await {\n            done.unwrap();\n        }\n        println!(\"hits {}\", hits.lock().unwrap());\n        println!(\"seats {:?}\", seats.lock().await);\n    });\n}\n",
+    "explanation": "Tasks interleave at every `.await`, so a race does not need threads. The lab's `deposit_racy` locks the ledger, reads the balance, releases the lock, awaits an audit, then locks again and writes the old balance plus the amount. Five deposits on a current-thread runtime all read 0 before any of them writes, the last write wins, and the balance ends at 10 instead of 50. There is no data race in Rust's sense and no error: every lock was used correctly, but the invariant (read, check, write as one step) spanned an `.await`. The compiler cannot see that.\n\n`tokio::sync::Mutex` is built for that case. `lock().await` waits without blocking the thread, the guard is `Send` and may be held across `.await`, and waiting tasks acquire the lock in the exact order they called `lock` (Tokio documents it as FIFO). `lock_owned()` on an `Arc<Mutex<T>>` returns an `OwnedMutexGuard` that can move into a spawned task, and `try_lock()` returns `Err` at once when the lock is held. Holding one guard across the audit turns read, await and write into one critical section: the other deposits wait in `lock()`, the balance reaches 50, and the history shows arrival order.\n\nTokio's own documentation says the standard library's mutex is \"ok and often preferred\" in async code: it is cheaper, and the async mutex is only needed when the lock must stay held across an `.await`. If the value is just data, lock, update or copy, and let the guard drop before the next await. The compiler helps here: `std::sync::MutexGuard` is not `Send`, so `tokio::spawn` rejects a task that keeps one across an `.await` with \"future cannot be sent between threads safely\". Where nothing forces `Send` (inside `block_on`, or on a `LocalSet`), Tokio's documentation warns that holding a std guard across an await \"can easily lead to deadlocks\": on a current-thread runtime, a second task that locks it blocks the only thread, and the standard library says a second lock from the thread that holds it never returns.\n\nHolding the async mutex has a cost: everybody who needs the lock now waits for the whole await, so a slow audit serializes all deposits. Two alternatives avoid long holds. Compute outside the lock, then take it briefly to check that the balance you read is unchanged and write, retrying on a conflict. Or give the state to one task that owns it and serves requests over a channel, the actor pattern of the oneshot lesson later in this course; Tokio's documentation suggests exactly that for shared I/O resources. Keep the async mutex for short awaits that really must be inside the section, such as one request on a shared connection.\n\nIn the lab, `deposit_racy` is given so you can see the bug: `main` first asserts that it loses four deposits. Implement `deposit` with the Tokio guard held across `audit`. `Calls` counts deposits with a standard mutex and no await inside: the right tool for that part.\n\nTerminal practice: `cargo run` prints the racy and the fixed balance; `cargo test held_guard` runs the test that checks arrival order. Then, in `deposit`, try a `std::sync::Mutex` guard held across `audit` and read the compiler error at `set.spawn`; undo it. `grep -n \"lock()\" src/main.rs` lists every lock.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-mutex-across-await: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "Tasks interleave at every `.await`. Each lock was released before the audit, so all five read the same balance. Hold one guard across the audit, or restructure so the write checks what it read.",
+    "practiceCode": "let balance = ledger.lock().await.balance;\nlet approved = audit(balance, amount).await;\nledger.lock().await.balance = approved;",
+    "question": "Five tasks on a current-thread runtime each run the practice code with `amount` 10, starting from a balance of 0. What is the final balance?",
+    "recall": [
+      {
+        "answer": "When the critical section is short and has no `.await`: lock, update or copy, and let the guard drop before the next await. It is cheaper than Tokio's mutex, and Tokio's documentation prefers it for plain data.",
+        "question": "When is `std::sync::Mutex` the right choice inside async code?"
+      },
+      {
+        "answer": "The standard guard is not `Send`, so a future that keeps it across an await is not `Send`, and `tokio::spawn` requires `Send` futures. Drop the guard before awaiting, or use `tokio::sync::Mutex`, whose guard is `Send`.",
+        "code": "let n = { *counter.lock().unwrap() }; // guard dropped here\npublish(n).await;",
+        "question": "Why does `tokio::spawn` reject a task that holds a `std::sync::MutexGuard` across an `.await`?"
+      }
+    ],
+    "rule": "Use `std::sync::Mutex` when the critical section has no `.await`; when it must span one, hold a `tokio::sync::Mutex` guard across it.",
+    "success": "Run prints `racy: balance 10`, then `yours: balance 50, history [1, 2, 3, 4, 5]` and `tokio-mutex-across-await: ok balance=50`; all three tests pass.",
+    "summary": "Even on one thread, a read-modify-write that awaits in the middle can lose updates. Hold a Tokio mutex across that await, or keep the critical section free of awaits and use the standard mutex.",
+    "task": "Implement `deposit`: record the call, then hold one `tokio::sync::Mutex` guard while you read the balance, await `audit`, and write the approved balance and the deposit id. Run until it prints `tokio-mutex-across-await: ok`, then run `cargo test`."
+  },
+  "contentDigest": "d50af9a61f31b062988d6aa8e8aa2f616344434454ddade8dbe65668b5059487"
+}

@@ -1,0 +1,79 @@
+{
+  "concept": "notify_one permits, notify_waiters, check-then-wait loops and a closed flag",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Read and write guards, updates nobody sees half of, and Tokio's fair, write-preferring queue",
+        "direction": "previous",
+        "title": "Many Readers, One Writer: RwLock"
+      },
+      {
+        "concept": "get_or_try_init, one initializer at a time, failures that are not cached, and the stampede it prevents",
+        "direction": "next",
+        "title": "Initialize Once for Many Callers: OnceCell"
+      }
+    ],
+    "correction": "Permits do not accumulate. One stored permit can stand for many jobs, so the worker must drain the queue after each wake-up.",
+    "misconception": "Every `notify_one` call earns one more wake-up, so the worker can take one job per notification.",
+    "traceSteps": [
+      {
+        "detail": "Jobs 1 to 3 are pushed before the worker exists; three `notify_one` calls leave a single permit.",
+        "title": "Burst"
+      },
+      {
+        "detail": "The worker checks the queue first and takes 1, 2 and 3 without waiting.",
+        "title": "Drain"
+      },
+      {
+        "detail": "The queue is empty and not closed, so the worker waits; `submit(4)` wakes it.",
+        "title": "Idle"
+      },
+      {
+        "detail": "Jobs 5 and 6 and `close` arrive together; the worker takes both before it sees the flag and returns `None`.",
+        "title": "Close"
+      }
+    ],
+    "transferChallenge": "Add a second worker that shares `Jobs`. Decide whether `close` should call `notify_one` or `notify_waiters`, and explain what happens to a worker that is busy with a job at the moment `close` runs."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-notify-wakeups",
+  "illustration": {
+    "alt": "Diagram for Wake a Worker with Notify, Without Losing the Signal: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Two `notify_one` calls leave one permit; `notify_waiters` wakes a registered waiter but stores nothing for a later one.",
+    "path": "media/tokio-notify-wakeups.png"
+  },
+  "minutes": 20,
+  "order": 2,
+  "parentID": "tokio-shared-state",
+  "title": "Wake a Worker with Notify, Without Losing the Signal",
+  "writing": {
+    "answers": [
+      "None: a notification is lost when nobody waits",
+      "Three, one per call",
+      "One: permits do not add up, so the worker must check the queue again after each wake-up"
+    ],
+    "correctAnswer": 2,
+    "exampleCaption": "Two `notify_one` calls leave one permit; `notify_waiters` wakes a registered waiter but stores nothing for a later one.",
+    "exampleCode": "use std::future::{Future, poll_fn};\nuse std::pin::pin;\nuse std::task::Poll;\nuse tokio::runtime::Builder;\nuse tokio::sync::Notify;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let notify = Notify::new();\n        notify.notify_one(); // nobody waits: one permit is stored\n        notify.notify_one(); // permits do not add up\n        notify.notified().await; // completes at once, using the permit\n        let mut second = pin!(notify.notified());\n        let ready = poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx).is_ready())).await;\n        println!(\"second wait ready at once: {ready}\");\n        notify.notify_waiters(); // wakes the waiter registered above\n        second.await;\n        println!(\"woken by notify_waiters\");\n        notify.notify_waiters(); // nobody waits now: nothing is stored\n        let mut late = pin!(notify.notified());\n        let ready = poll_fn(|cx| Poll::Ready(late.as_mut().poll(cx).is_ready())).await;\n        println!(\"late wait ready at once: {ready}\");\n    });\n}\n",
+    "explanation": "`tokio::sync::Notify` is the smallest coordination primitive: tasks wait in `notified().await`, and others call `notify_one()` or `notify_waiters()`. It carries no value. Use it when the information lives somewhere else (a queue behind a standard mutex, an atomic flag, a cache) and the waiting task only needs to know that it should look again. When a channel can carry the data itself, an `mpsc` queue is usually simpler.\n\nThe two methods behave differently when nobody is waiting. `notify_one` wakes one waiting task; if none is waiting it stores a permit, and the next `notified().await` completes at once. Tokio's documentation describes it as a semaphore that holds at most one permit: three calls with nobody waiting still leave one permit. `notify_waiters` wakes every task that is already waiting and stores nothing, so a task that starts waiting afterwards sleeps until the next notification.\n\nTherefore the waiting side must be a loop: look at the state; take work if there is some; finish if the source is closed; otherwise wait, and after waking, look again. Waiting first and looking afterwards breaks: one stored permit stands for three jobs, so the worker takes one job per wake-up and then sleeps with two jobs queued. Looking once without ever waiting ends the worker the first time the queue is momentarily empty. And look at the queue before the closed flag, or jobs submitted just before `close` are dropped.\n\nOn a multi-thread runtime there is a gap between checking the state and starting to wait, and a `notify_waiters` that lands in the gap is lost. `notify_one` is safe because it leaves a permit. When you need to wake many waiters, create the `Notified` future, pin it, call `enable()` on it to register without waiting, then check the state, and only then await it; Tokio's documentation shows this pattern. On the device's current-thread runtime nothing runs between your check and your await, but code meant for a server should close the gap anyway.\n\nThe lab's `Jobs` combines a `std::sync::Mutex<VecDeque<u32>>` (never held across an await), an `AtomicBool` closed flag and a `Notify`. Three jobs are submitted before the worker exists, which leaves one permit for three jobs; more arrive while the worker waits, and finally `close` is called. Implement `submit` and `next_job`. A watchdog reports a worker that sleeps while jobs are still queued.\n\nTerminal practice: `cargo test close_drains` runs the test that submits two jobs and closes before the worker starts. Then move `self.wake.notified().await` to the top of the loop in `next_job`, run, read the watchdog message, and restore it.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-notify-wakeups: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "`notify_one` stores at most one permit. A loop that checks the queue after waking takes all three jobs; a loop that waits before every job takes one and sleeps.",
+    "practiceCode": "async fn next_job(&self) -> Option<u32> {\n    loop {\n        self.wake.notified().await;\n        if let Some(job) = self.pop() {\n            return Some(job);\n        }\n        if self.is_closed() {\n            return None;\n        }\n    }\n}",
+    "question": "Three jobs are pushed and `notify_one` is called three times while the worker is busy. How many permits are stored?",
+    "recall": [
+      {
+        "answer": "`notify_one` stores one permit, so the next `notified().await` returns at once. `notify_waiters` stores nothing: it wakes only tasks already waiting, and a task that starts waiting later sleeps until the next notification.",
+        "question": "What is the difference between `notify_one` and `notify_waiters` when nobody is waiting?"
+      },
+      {
+        "answer": "A wake-up only says \"look again\". One permit may stand for several changes, or the change may already be handled. Checking before waiting and after every wake-up takes all pending work and never sleeps while work is queued.",
+        "code": "loop {\n    if let Some(job) = queue.lock().unwrap().pop_front() {\n        return Some(job);\n    }\n    notify.notified().await;\n}",
+        "question": "Why must the waiting side of a `Notify` be a check-then-wait loop?"
+      }
+    ],
+    "rule": "Check the state before waiting and after every wake-up; `notify_one` stores one permit, so a signal sent before the wait is not lost.",
+    "success": "Run prints `worker processed [1, 2, 3, 4, 5, 6]` and `tokio-notify-wakeups: ok processed=6`; all three tests pass.",
+    "summary": "`Notify` carries no data, only \"something changed, look again\". Check the shared state first, wait only when there is nothing to do, and check again after every wake-up.",
+    "task": "Implement `submit` (push, then wake with the method that keeps a permit) and `next_job` (check the queue, then the closed flag, then wait, in a loop). Run until it prints `tokio-notify-wakeups: ok`, then run `cargo test`."
+  },
+  "contentDigest": "2aa8a77670f42e26ba9b62fdc270ae83ae4cdafa1f1050beee3aa43cc0ccbb51"
+}
