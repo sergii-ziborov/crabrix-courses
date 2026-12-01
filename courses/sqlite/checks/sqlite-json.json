@@ -1,0 +1,61 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-json",
+    "patternID": "sqlite-json",
+    "projectName": "sqlite-json-lab",
+    "source": "/// Quantity and revenue per SKU over the items arrays of every order. Columns: sku,\n/// qty, revenue_cents; an item without qty (or with qty null) counts once; ordered by sku.\npub fn sku_totals_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// The ids of orders with at least one item whose sku equals ?1 exactly, ordered by id.\npub fn orders_with_sku_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// One CREATE INDEX statement that lets\n/// SELECT id FROM orders WHERE doc ->> '$.customer.email' = ?1 search instead of scan.\npub fn email_index_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\n/// A bound parameter: JSON text (bound as TEXT) or a JSON integer (bound as INTEGER).\n#[allow(dead_code)]\n#[derive(Clone, Copy)]\nenum V<'a> {\n    T(&'a str),\n    I(i64),\n}\n\nfn db(sql: &str, params: &[V], read_only: bool) -> String {\n    let values: Vec<String> = params\n        .iter()\n        .map(|value| match value {\n            V::T(text) => quote(text),\n            V::I(number) => number.to_string(),\n        })\n        .collect();\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        values.join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[V], oracle: &str) {\n    let actual = db(sql, params, true);\n    assert!(!failed(&actual), \"the query failed: {actual}\");\n    let expected = db(oracle, &[], true);\n    assert!(!failed(&expected), \"the oracle failed: {expected}\");\n    assert_eq!(actual, expected, \"query result differs from the independent oracle\");\n}\n\nconst NO_IDS: &str = \"SELECT 0 AS id WHERE 0\";\nconst BY_EMAIL: &str = \"SELECT id FROM orders WHERE doc ->> '$.customer.email' = ?1 ORDER BY id\";\n\nfn plan(sql: &str, params: &[V]) -> String {\n    let result = db(&format!(\"EXPLAIN QUERY PLAN {sql}\"), params, false);\n    assert!(!failed(&result), \"EXPLAIN QUERY PLAN failed: {result}\");\n    result\n}\n\nfn main() {\n    ok(r#\"CREATE TABLE orders(id INTEGER PRIMARY KEY, placed_at TEXT NOT NULL, doc TEXT NOT NULL CHECK (json_valid(doc)));\n        INSERT INTO orders VALUES\n          (1, '2026-03-01', '{\"customer\": {\"email\": \"ada@example.com\"}, \"items\": [{\"sku\": \"A1\", \"qty\": 2, \"price_cents\": 450}, {\"sku\": \"B7\", \"qty\": 1, \"price_cents\": 1200}]}'),\n          (2, '2026-03-02', '{\"customer\": {\"email\": \"bob@example.com\"}, \"items\": [{\"sku\": \"A10\", \"price_cents\": 300}], \"note\": \"like A1, but bigger\"}'),\n          (3, '2026-03-03', '{\"customer\": {\"email\": \"ada@example.com\"}, \"items\": []}'),\n          (4, '2026-03-04', '{\"customer\": {\"email\": \"cy@example.com\"}, \"items\": [{\"sku\": \"A1\", \"qty\": 1, \"price_cents\": 450}, {\"sku\": \"A1\", \"qty\": 3, \"price_cents\": 400}]}'),\n          (5, '2026-03-05', '{\"customer\": {\"email\": \"dee@example.com\"}}'),\n          (6, '2026-03-06', '{\"customer\": {\"email\": \"a1@example.com\"}, \"items\": [{\"sku\": \"C3\", \"qty\": 5, \"price_cents\": 100}]}');\"#);\n\n    // One row per SKU across every order; an item without qty counts once.\n    same(\n        solution::sku_totals_sql(),\n        &[],\n        \"SELECT 'A1' AS sku, 6 AS qty, 2550 AS revenue_cents UNION ALL SELECT 'A10', 1, 300 \\\n         UNION ALL SELECT 'B7', 1, 1200 UNION ALL SELECT 'C3', 5, 500\",\n    );\n    // Exact SKU matches only: not A10, not the note that mentions A1, not the email a1@example.com.\n    let with_sku = solution::orders_with_sku_sql();\n    same(with_sku, &[V::T(\"A1\")], \"SELECT 1 AS id UNION ALL SELECT 4\");\n    same(with_sku, &[V::T(\"A10\")], \"SELECT 2 AS id\");\n    same(with_sku, &[V::T(\"a1\")], NO_IDS);\n    same(with_sku, &[V::T(\"%\")], NO_IDS);\n    same(with_sku, &[V::T(\"Z9' OR 1=1 --\")], NO_IDS);\n\n    // The email lookup must SEARCH an index on the same expression the query uses.\n    ok(solution::email_index_sql());\n    same(\n        \"SELECT count(*) AS n FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'orders'\",\n        &[],\n        \"SELECT 1 AS n\",\n    );\n    let lookup = plan(BY_EMAIL, &[V::T(\"ada@example.com\")]);\n    assert!(\n        lookup.contains(\"SEARCH orders\") && lookup.contains(\"<expr>=?\") && !lookup.contains(\"SCAN\"),\n        \"the email lookup must search an index on doc ->> '$.customer.email': {lookup}\"\n    );\n    same(BY_EMAIL, &[V::T(\"ada@example.com\")], \"SELECT 1 AS id UNION ALL SELECT 3\");\n    same(BY_EMAIL, &[V::T(\"nobody@example.com\")], NO_IDS);\n\n    // New orders change every answer; the index keeps up.\n    ok(r#\"INSERT INTO orders VALUES\n          (7, '2026-03-07', '{\"customer\": {\"email\": \"ada@example.com\"}, \"items\": [{\"sku\": \"B7\", \"qty\": 2, \"price_cents\": 1100}, {\"sku\": \"O''Neil\", \"qty\": 1, \"price_cents\": 999}]}'),\n          (8, '2026-03-08', '{\"customer\": {\"email\": \"eve@example.com\"}, \"items\": [{\"sku\": \"A1\", \"qty\": null, \"price_cents\": 500}]}');\"#);\n    same(\n        solution::sku_totals_sql(),\n        &[],\n        \"SELECT 'A1' AS sku, 7 AS qty, 3050 AS revenue_cents UNION ALL SELECT 'A10', 1, 300 \\\n         UNION ALL SELECT 'B7', 3, 3400 UNION ALL SELECT 'C3', 5, 500 UNION ALL SELECT 'O''Neil', 1, 999\",\n    );\n    same(with_sku, &[V::T(\"A1\")], \"SELECT 1 AS id UNION ALL SELECT 4 UNION ALL SELECT 8\");\n    same(with_sku, &[V::T(\"O'Neil\")], \"SELECT 7 AS id\");\n    same(BY_EMAIL, &[V::T(\"ada@example.com\")], \"SELECT 1 AS id UNION ALL SELECT 3 UNION ALL SELECT 7\");\n    same(\n        \"SELECT id FROM orders NOT INDEXED WHERE doc ->> '$.customer.email' = 'ada@example.com' ORDER BY id\",\n        &[],\n        \"SELECT 1 AS id UNION ALL SELECT 3 UNION ALL SELECT 7\",\n    );\n    println!(\"PASS sqlite-json\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "sku_totals_sql on six orders",
+        "expectedAnswer": "A1 6 2550, A10 1 300, B7 1 1200, C3 5 500"
+      },
+      {
+        "kind": "boundary",
+        "input": "an item without qty, an order with an empty items array and one without items",
+        "expectedAnswer": "the missing qty counts once; the other orders add nothing"
+      },
+      {
+        "kind": "adversarial",
+        "input": "orders_with_sku_sql with 'A1', 'a1', '%' and an injection-shaped value",
+        "expectedAnswer": "1 and 4 only; no rows for the others"
+      },
+      {
+        "kind": "semantic",
+        "input": "EXPLAIN QUERY PLAN of the email lookup after email_index_sql",
+        "expectedAnswer": "SEARCH orders … (<expr>=?), exactly one index"
+      },
+      {
+        "kind": "semantic",
+        "input": "two more orders, one with qty null and one with the SKU O'Neil",
+        "expectedAnswer": "every answer updated; the index keeps up"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-json\n",
+    "requiredSourceFragments": [
+      "pub fn sku_totals_sql",
+      "pub fn orders_with_sku_sql",
+      "pub fn email_index_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-json\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn sku_totals_sql",
+      "pub fn orders_with_sku_sql",
+      "pub fn email_index_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

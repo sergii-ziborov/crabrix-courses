@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-left-join",
+  "parentID": "sqlite-queries",
+  "order": 0,
+  "title": "LEFT JOIN, NULL and Counting Nothing",
+  "concept": "Keep rows without matches, filter in ON or WHERE on purpose, and count only what exists",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "A `LEFT JOIN` keeps every row of the left table and fills the right side with NULL when nothing matches; where you put a condition and what you count decide whether those rows survive and show 0.",
+    "rule": "Put conditions on the optional table in the `ON` clause, keep `WHERE` for the preserved table, count a column of the optional table instead of `count(*)`, and test for missing values with `IS NULL`, never `= NULL`.",
+    "explanation": "An overview screen lists every project with its number of open tasks. `JOIN tasks` (an inner join) returns only pairs that match, so a new project without tasks disappears from the screen. `LEFT JOIN tasks AS t ON t.project_id = p.id` keeps every project: a project with three tasks gives three rows, and a project with none gives one row in which every column of `t` is NULL. `RIGHT JOIN` and `FULL JOIN` exist too (SQLite 3.39 and newer), but writing the table you want to keep on the left reads best.\n\nWhere a condition goes matters. In `ON t.project_id = p.id AND t.done = 0` the condition decides which tasks join; a project whose tasks are all done still keeps its NULL-filled row. The same condition in `WHERE t.done = 0` runs after the join and removes rows, and the NULL-filled rows fail it, because `NULL = 0` is not true: the LEFT JOIN silently turns into an inner join and both the finished project and the empty project vanish. Conditions on the preserved table, such as `p.archived = 0`, belong in `WHERE`.\n\nCounting needs the same care. `count(*)` counts rows, and the NULL-filled row is a row, so an empty project reports 1. `count(t.id)` counts non-NULL values and reports 0. The trap returns in derived counts: in `sum(t.assignee_id IS NULL)` the missing task's `assignee_id` is NULL too, so the empty project reports one unassigned task. `count(CASE WHEN t.assignee_id IS NULL THEN t.id END)` counts only real tasks. `sum()` over nothing is NULL rather than 0, while `count()` always returns a number, which makes `count(CASE …)` the safer building block.\n\nNULL means unknown, and comparing with it gives NULL, which `WHERE` and `CASE` treat as not true. `assignee_id = NULL` is never true, not even for a NULL `assignee_id`; write `IS NULL`, or `IS` and `IS NOT` to compare two values that may be NULL. A task without a due date is not overdue: `due < ?1` is NULL for it, so the CASE skips it, which is the behaviour you want here. `NOT IN` has the classic trap: `x NOT IN (SELECT y …)` is never true once the subquery returns a NULL, so prefer `NOT EXISTS`.\n\nGroup by the key of the preserved table, `GROUP BY p.id`, so two projects that share a name would still be two rows, and order the result explicitly. A report like this is also easy to check in a second way: the lab's caller compares your join with the same numbers computed by correlated subqueries, one per column.\n\nTerminal practice: Create the lab's three tables in `app.db`, insert the projects and tasks from the task, and run your query with `'2026-03-10'` in place of `?1`. Move `t.done = 0` from ON to WHERE and watch two projects disappear, then replace `count(t.id)` with `count(*)` and read the counts of the empty project.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "const REPORT: &str = \"\\\nSELECT a.name, count(b.id) AS published\nFROM authors AS a\nLEFT JOIN books AS b ON b.author_id = a.id AND b.published = 1\nGROUP BY a.id\nORDER BY a.name\";\n\nstruct Book {\n    author_id: u32,\n    published: bool,\n    isbn: Option<&'static str>,\n}\n\nfn main() {\n    println!(\"{REPORT}\");\n    let authors = [(1, \"Ann\"), (2, \"Ben\"), (3, \"Cy\")];\n    let books = [\n        Book { author_id: 1, published: true, isbn: Some(\"978-1\") },\n        Book { author_id: 1, published: true, isbn: None },\n        Book { author_id: 2, published: false, isbn: Some(\"978-2\") },\n    ];\n    for (id, name) in authors {\n        // The ON condition decides which books join; an author without one still gets\n        // one row in which every books column is NULL (None here).\n        let joined: Vec<Option<&Book>> = books.iter().filter(|b| b.author_id == id && b.published).map(Some).collect();\n        let rows = if joined.is_empty() { vec![None] } else { joined };\n        let count_star = rows.len();\n        let count_id = rows.iter().flatten().count();\n        let no_isbn_wrong = rows.iter().filter(|row| row.map_or(true, |b| b.isbn.is_none())).count();\n        let no_isbn = rows.iter().flatten().filter(|b| b.isbn.is_none()).count();\n        println!(\"{name}: count(*)={count_star} count(b.id)={count_id} sum(b.isbn IS NULL)={no_isbn_wrong} real={no_isbn}\");\n    }\n}\n",
+    "exampleCaption": "Authors joined to their published books: the author without books keeps one NULL row, which `count(*)` counts and `count(b.id)` does not.",
+    "practiceCode": "/// One SELECT for the project overview screen. ?1 is today as YYYY-MM-DD text.\n/// Columns: name, open_tasks, overdue, unassigned; one row per project with\n/// archived = 0, ordered by name. See the lesson task for each column.\npub fn project_overview_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, return one SELECT for `people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`, `projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, archived INTEGER NOT NULL DEFAULT 0)` and `tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects (id), title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, due TEXT, assignee_id INTEGER REFERENCES people (id))`. `?1` is today as `YYYY-MM-DD` text. Return one row per project with `archived = 0`, including projects without tasks, ordered by `name`, with the columns `name`; `open_tasks`, the number of its tasks with `done = 0`; `overdue`, the open tasks whose `due` is before `?1` (a NULL `due` is never overdue); and `unassigned`, the open tasks whose `assignee_id` is NULL. Every count is 0, not NULL, when nothing qualifies. The fixture has the projects Garden, Move house (all tasks done), Novel (no tasks), Old site (archived) and Taxes.",
+    "success": "The private caller compares your rows with literal results for two days and with a correlated-subquery oracle after adding projects and tasks, for days before, on and after due dates, and expects an empty result with the right columns when every project is archived.",
+    "question": "`SELECT p.name, count(t.id) FROM projects p LEFT JOIN tasks t ON t.project_id = p.id WHERE t.done = 0 GROUP BY p.id` runs on a project whose tasks are all done and a project without tasks. What happens to those two projects?",
+    "answers": [
+      "Both appear with a count of 0",
+      "Both appear with a count of 1",
+      "Only the project without tasks appears",
+      "Neither appears, because `WHERE t.done = 0` removes their rows after the join"
+    ],
+    "correctAnswer": 3,
+    "feedback": "WHERE runs after the join. The finished project's rows have `done = 1` and the empty project's row has `done` NULL, so both fail the test. Move the condition into ON to keep them with a count of 0.",
+    "recall": [
+      {
+        "question": "Why does `count(*)` report 1 for a project without tasks after `LEFT JOIN tasks`, and what do you count instead?",
+        "answer": "The LEFT JOIN keeps the project as one row whose task columns are all NULL, and `count(*)` counts rows. `count(t.id)` counts only non-NULL task ids, so it reports 0."
+      },
+      {
+        "question": "What does this return for tasks whose `assignee_id` is NULL?",
+        "code": "SELECT count(*) FROM tasks WHERE assignee_id = NULL;",
+        "answer": "0. Comparing anything with NULL gives NULL, which WHERE treats as not true, so no row matches, NULL or not. Write `assignee_id IS NULL`."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“A LEFT JOIN always keeps every row of the left table, whatever else the query says.”",
+    "correction": "It keeps them through the join. A WHERE condition on the right table's columns runs afterwards, rejects the NULL-filled rows and turns the query into an inner join.",
+    "traceSteps": [
+      {
+        "title": "Join",
+        "detail": "Novel has no open task, so it gets one row whose `t.id`, `t.due` and `t.assignee_id` are NULL."
+      },
+      {
+        "title": "Filter",
+        "detail": "`p.archived = 0` in WHERE removes Old site; `t.done = 0` in ON only decides which tasks join."
+      },
+      {
+        "title": "Count",
+        "detail": "`count(t.id)` gives Novel 0, and `count(CASE WHEN t.assignee_id IS NULL THEN t.id END)` ignores its NULL row."
+      }
+    ],
+    "transferChallenge": "Add a `last_activity` column: the latest `due` among a project's open tasks, or the text `none` when it has no open task with a due date. Check it for Garden, Novel and Taxes.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Page with a Cursor, Not OFFSET",
+        "concept": "Keyset pagination with a unique tiebreaker"
+      },
+      {
+        "direction": "previous",
+        "title": "Foreign Keys and ON DELETE",
+        "concept": "REFERENCES, CASCADE, SET NULL and RESTRICT"
+      },
+      {
+        "direction": "next",
+        "title": "GROUP BY, HAVING and Aggregates",
+        "concept": "Filter rows with WHERE and groups with HAVING"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "SELECT and joins",
+      "url": "https://www.sqlite.org/lang_select.html"
+    },
+    {
+      "title": "NULL handling in SQLite",
+      "url": "https://www.sqlite.org/nulls.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-left-join.png",
+    "alt": "Diagram for LEFT JOIN, NULL and Counting Nothing: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Authors joined to their published books: the author without books keeps one NULL row, which `count(*)` counts and `count(b.id)` does not."
+  },
+  "contentDigest": "bcdd84f98b8c1a53f2fe809b3c2c980fc7c7e2895b616ab3e4c177a56c6c60a7"
+}

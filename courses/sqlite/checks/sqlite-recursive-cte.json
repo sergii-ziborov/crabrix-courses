@@ -1,0 +1,57 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-recursive-cte",
+    "patternID": "sqlite-recursive-cte",
+    "projectName": "sqlite-recursive-cte-lab",
+    "source": "/// One WITH RECURSIVE query: the category ?1 (a JSON number) and everything below it.\n/// Columns: id, depth, path; ordered by path. A category already on the path is not\n/// visited again, so bad data with a parent loop still ends. See the lesson task.\npub fn subtree_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\n/// A bound parameter: JSON text (bound as TEXT) or a JSON integer (bound as INTEGER).\n#[allow(dead_code)]\n#[derive(Clone, Copy)]\nenum V<'a> {\n    T(&'a str),\n    I(i64),\n}\n\nfn db(sql: &str, params: &[V], read_only: bool) -> String {\n    let values: Vec<String> = params\n        .iter()\n        .map(|value| match value {\n            V::T(text) => quote(text),\n            V::I(number) => number.to_string(),\n        })\n        .collect();\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        values.join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[V], oracle: &str) {\n    let actual = db(sql, params, true);\n    assert!(!failed(&actual), \"the query failed: {actual}\");\n    let expected = db(oracle, &[], true);\n    assert!(!failed(&expected), \"the oracle failed: {expected}\");\n    assert_eq!(actual, expected, \"query result differs from the independent oracle\");\n}\n\nconst EMPTY: &str = \"SELECT 0 AS id, 0 AS depth, 'x' AS path WHERE 0\";\n\nfn main() {\n    // Two trees, plus three categories whose parents form a loop (bad data a foreign key cannot stop).\n    ok(\"CREATE TABLE categories(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories(id), name TEXT NOT NULL); \\\n        INSERT INTO categories VALUES (1, NULL, 'Home'), (2, 1, 'Kitchen'), (3, 2, 'Knives'), (4, 2, 'Cookware'), (5, 1, 'Garden'), \\\n          (6, 5, 'Tools'), (7, 3, 'Chef knives'), (8, NULL, 'Books'), (12, 3, 'Knife blocks'), (13, 8, 'Crime'), \\\n          (9, NULL, 'Loop A'), (10, 9, 'Loop B'), (11, 10, 'Loop C'); \\\n        UPDATE categories SET parent_id = 11 WHERE id = 9;\");\n    let sql = solution::subtree_sql();\n\n    same(\n        sql,\n        &[V::I(1)],\n        \"SELECT 1 AS id, 0 AS depth, 'Home' AS path \\\n         UNION ALL SELECT 5, 1, 'Home > Garden' UNION ALL SELECT 6, 2, 'Home > Garden > Tools' \\\n         UNION ALL SELECT 2, 1, 'Home > Kitchen' UNION ALL SELECT 4, 2, 'Home > Kitchen > Cookware' \\\n         UNION ALL SELECT 3, 2, 'Home > Kitchen > Knives' UNION ALL SELECT 7, 3, 'Home > Kitchen > Knives > Chef knives' \\\n         UNION ALL SELECT 12, 3, 'Home > Kitchen > Knives > Knife blocks'\",\n    );\n    // A subtree starts at depth 0 with its own name, whatever its ancestors are.\n    same(\n        sql,\n        &[V::I(3)],\n        \"SELECT 3 AS id, 0 AS depth, 'Knives' AS path UNION ALL SELECT 7, 1, 'Knives > Chef knives' \\\n         UNION ALL SELECT 12, 1, 'Knives > Knife blocks'\",\n    );\n    same(sql, &[V::I(7)], \"SELECT 7 AS id, 0 AS depth, 'Chef knives' AS path\");\n    same(sql, &[V::I(13)], \"SELECT 13 AS id, 0 AS depth, 'Crime' AS path\");\n    same(sql, &[V::I(99)], EMPTY);\n\n    // The loop must end: each category appears once, and the walk stops when it comes back.\n    same(\n        sql,\n        &[V::I(10)],\n        \"SELECT 10 AS id, 0 AS depth, 'Loop B' AS path UNION ALL SELECT 11, 1, 'Loop B > Loop C' \\\n         UNION ALL SELECT 9, 2, 'Loop B > Loop C > Loop A'\",\n    );\n\n    // Moving a branch changes every path below it.\n    ok(\"UPDATE categories SET parent_id = 2 WHERE id = 5; INSERT INTO categories VALUES (14, 6, 'Shears');\");\n    same(\n        sql,\n        &[V::I(2)],\n        \"SELECT 2 AS id, 0 AS depth, 'Kitchen' AS path UNION ALL SELECT 4, 1, 'Kitchen > Cookware' \\\n         UNION ALL SELECT 5, 1, 'Kitchen > Garden' UNION ALL SELECT 6, 2, 'Kitchen > Garden > Tools' \\\n         UNION ALL SELECT 14, 3, 'Kitchen > Garden > Tools > Shears' UNION ALL SELECT 3, 1, 'Kitchen > Knives' \\\n         UNION ALL SELECT 7, 2, 'Kitchen > Knives > Chef knives' UNION ALL SELECT 12, 2, 'Kitchen > Knives > Knife blocks'\",\n    );\n    println!(\"PASS sqlite-recursive-cte\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "subtree_sql with ?1 = 1 (Home)",
+        "expectedAnswer": "Home at depth 0 and its seven descendants with paths such as Home > Kitchen > Knives, ordered by path"
+      },
+      {
+        "kind": "semantic",
+        "input": "?1 = 3 (Knives)",
+        "expectedAnswer": "the subtree starts at depth 0 with the path Knives"
+      },
+      {
+        "kind": "boundary",
+        "input": "a leaf and an id that does not exist",
+        "expectedAnswer": "one row; no rows"
+      },
+      {
+        "kind": "adversarial",
+        "input": "?1 = 10 inside the loop Loop A > Loop B > Loop C > Loop A",
+        "expectedAnswer": "three rows, then the walk stops"
+      },
+      {
+        "kind": "semantic",
+        "input": "Garden moved under Kitchen and a new category below Tools",
+        "expectedAnswer": "every path below Garden changes"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-recursive-cte\n",
+    "requiredSourceFragments": [
+      "pub fn subtree_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-recursive-cte\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn subtree_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

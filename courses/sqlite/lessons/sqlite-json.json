@@ -1,0 +1,95 @@
+{
+  "id": "sqlite-json",
+  "parentID": "sqlite-app-features",
+  "order": 2,
+  "title": "JSON Columns: ->>, json_each and an Index",
+  "concept": "Read values with ->>, unnest arrays with json_each, and index the exact expression you query",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "SQLite stores JSON as text and reads it with `->>`, `json_extract` and `json_each`; a lookup inside JSON can use an index on the same expression.",
+    "rule": "Read scalar values with `->>`, unnest arrays with `json_each`, compare extracted values instead of searching the JSON text, check documents with `json_valid`, and index the exact expression your queries use.",
+    "explanation": "Some data has a shape that changes from record to record: an order document from a shop API, the settings of a plugin, an event payload. SQLite keeps JSON in an ordinary TEXT column, and `CHECK (json_valid(doc))` rejects anything that is not JSON with `CHECK constraint failed: json_valid(doc)`. The JSON functions are built in from SQLite 3.38, and so are the `->` and `->>` operators used here. Columns you filter, join or constrain on every day still deserve real columns; JSON is for the parts whose shape you do not control.\n\nTwo operators read a value. `doc ->> '$.customer.email'` returns an SQL value: text, an integer, a real or NULL, ready to compare or add up. `doc -> '$.customer.email'` returns JSON text, so a string keeps its quotes: `\"ada@example.com\"` with the quote characters, which equals no ordinary text. A missing path gives NULL, not an error, and an array or object comes back as JSON text. `json_extract(doc, '$.a')` behaves like `->>`. A bare label also works, `doc ->> 'customer'`, which is the form PostgreSQL uses, but a dotted label such as `'customer.email'` is one key with a dot in its name; write the `$.` path for nested values.\n\nArrays need rows. `json_each(doc, '$.items')` is a table-valued function: in `FROM orders, json_each(orders.doc, '$.items') AS item`, each order is joined to one row per array element, whose `value` column holds the element. From there it is ordinary SQL: `item.value ->> '$.sku'` reads a field, `GROUP BY` and `sum` aggregate, and `coalesce(item.value ->> '$.qty', 1)` supplies a default for items that leave `qty` out or set it to null. An order whose `items` is empty or missing produces no rows. To ask whether an order contains a SKU, use `EXISTS (SELECT 1 FROM json_each(orders.doc, '$.items') AS item WHERE item.value ->> '$.sku' = ?1)`.\n\nDo not search JSON as text. `doc LIKE '%' || ?1 || '%'` finds `A1` inside `A10`, inside a note that mentions A1 and inside the email `a1@example.com`, because LIKE ignores ASCII case, and a user who types `%` matches every order. Extract the value and compare it with `=`.\n\nEvery row's JSON must be parsed to evaluate `doc ->> '$.customer.email' = ?1`, so the lookup scans the table. An index on the expression fixes that: `CREATE INDEX orders_by_email ON orders (doc ->> '$.customer.email')`, and the plan becomes `SEARCH orders USING INDEX orders_by_email (<expr>=?)`. SQLite uses an expression index only when the query writes the same expression: `json_extract(doc, '$.customer.email') = ?1` returns the same values and still shows `SCAN orders`. A generated column names the expression once: `ALTER TABLE orders ADD COLUMN email TEXT GENERATED ALWAYS AS (doc ->> '$.customer.email') VIRTUAL` works through the Crabrix host, and an index on `email` serves `WHERE email = ?1`. Only VIRTUAL columns can be added later; `STORED` fails with `cannot add a STORED column`.\n\nTerminal practice: Create the lab's `orders` table in `shop.db` and insert two orders from the task. Compare `SELECT doc -> '$.customer.email', doc ->> '$.customer.email' FROM orders`, list the items with `json_each`, then run `EXPLAIN QUERY PLAN` for the email lookup before and after creating the expression index, and once more with `json_extract` in the query.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "const TAGS: &str = \"\\\nSELECT e.id, tag.value AS tag\nFROM events AS e, json_each(e.payload, '$.tags') AS tag\nWHERE tag.value = ?1\";\n\nfn main() {\n    println!(\"{TAGS}\");\n    // What SQLite returns for payload = '{\\\"kind\\\": \\\"click\\\", \\\"tags\\\": [\\\"rust\\\", \\\"sqlite\\\"]}'\n    let reads = [\n        (\"payload ->> '$.kind'\", \"click\", \"SQL text, ready to compare\"),\n        (\"payload -> '$.kind'\", \"\\\"click\\\"\", \"JSON text, quotes included\"),\n        (\"payload ->> '$.tags'\", \"[\\\"rust\\\",\\\"sqlite\\\"]\", \"an array comes back as JSON text\"),\n        (\"payload ->> 'kind'\", \"click\", \"a bare label means '$.kind'\"),\n        (\"payload ->> '$.missing'\", \"NULL\", \"a missing path is NULL, not an error\"),\n    ];\n    for (expression, value, meaning) in reads {\n        println!(\"{expression:<24} {value:<20} {meaning}\");\n    }\n    // Searching JSON as text finds substrings of other values.\n    let document = r#\"{\"items\": [{\"sku\": \"A10\"}], \"note\": \"like A1\"}\"#;\n    let sku_values = [\"A10\"];\n    println!(\"text contains A1: {}\", document.contains(\"A1\"));\n    println!(\"an item has sku A1: {}\", sku_values.contains(&\"A1\"));\n}\n",
+    "exampleCaption": "What `->>`, `->`, a bare label and a missing path return for one event document, and why a text search for `A1` finds an order that only contains `A10`.",
+    "practiceCode": "/// Quantity and revenue per SKU over the items arrays of every order. Columns: sku,\n/// qty, revenue_cents; an item without qty (or with qty null) counts once; ordered by sku.\npub fn sku_totals_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// The ids of orders with at least one item whose sku equals ?1 exactly, ordered by id.\npub fn orders_with_sku_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// One CREATE INDEX statement that lets\n/// SELECT id FROM orders WHERE doc ->> '$.customer.email' = ?1 search instead of scan.\npub fn email_index_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, implement three functions for `orders (id INTEGER PRIMARY KEY, placed_at TEXT NOT NULL, doc TEXT NOT NULL CHECK (json_valid(doc)))`, where `doc` looks like `{\"customer\": {\"email\": \"ada@example.com\"}, \"items\": [{\"sku\": \"A1\", \"qty\": 2, \"price_cents\": 450}]}`. `sku_totals_sql` returns one row per SKU over the items of every order: `sku`, `qty` (the sum of `qty`, where an item without `qty` or with `qty` null counts as 1) and `revenue_cents` (the sum of that quantity times `price_cents`), ordered by `sku`. `orders_with_sku_sql` returns the `id` of every order with at least one item whose `sku` equals `?1` exactly, ordered by `id`. `email_index_sql` returns one `CREATE INDEX` statement after which `SELECT id FROM orders WHERE doc ->> '$.customer.email' = ?1 ORDER BY id` searches an index instead of scanning; it must be the only index on `orders`.",
+    "success": "The private caller compares your totals and SKU lookups with literal results before and after adding orders, including an item without `qty`, a `null` qty, SKUs that contain other SKUs, `%` and an apostrophe, and checks that the email lookup searches your index and returns the same ids as an unindexed query.",
+    "question": "`doc` is `{\"sku\": \"A1\"}`. What does `doc -> '$.sku' = 'A1'` return?",
+    "answers": [
+      "1, because `->` and `->>` both return the text A1",
+      "NULL, because `->` cannot read strings",
+      "0, because `->` returns the JSON text `\"A1\"` with its quotes",
+      "An error, because the path needs `json_extract`"
+    ],
+    "correctAnswer": 2,
+    "feedback": "`->` returns JSON, so a string comes back with its quote characters and does not equal the text A1. `->>` returns the SQL value A1.",
+    "recall": [
+      {
+        "question": "Why does `WHERE doc LIKE '%A1%'` return the wrong orders, and what do you write instead?",
+        "answer": "It searches the whole document as text, so it matches `A10`, a note mentioning A1 and, because LIKE ignores ASCII case, an email `a1@…`. Unnest the items with `json_each` and compare `item.value ->> '$.sku' = ?1`."
+      },
+      {
+        "question": "With this index, does `WHERE json_extract(doc, '$.customer.email') = ?1` search it?",
+        "code": "CREATE INDEX orders_by_email\n    ON orders (doc ->> '$.customer.email');",
+        "answer": "No. SQLite uses an expression index only for the same expression, so the plan shows `SCAN orders`. Write `doc ->> '$.customer.email' = ?1`, or add a generated column and index that."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“A JSON column is searchable like any text column, so LIKE is enough.”",
+    "correction": "LIKE sees characters, not structure: it matches values inside other values, other fields and other cases. Extract the field with `->>` or `json_each` and compare it exactly.",
+    "traceSteps": [
+      {
+        "title": "Unnest",
+        "detail": "`json_each(orders.doc, '$.items')` turns order 4 into two rows, both with SKU A1."
+      },
+      {
+        "title": "Read and default",
+        "detail": "`item.value ->> '$.sku'` gives the text A1, and `coalesce(item.value ->> '$.qty', 1)` counts the A10 item without qty once."
+      },
+      {
+        "title": "Index",
+        "detail": "An index on `doc ->> '$.customer.email'` turns the email lookup into `SEARCH orders USING INDEX … (<expr>=?)`."
+      }
+    ],
+    "transferChallenge": "Add a generated column `customer_email` to `orders`, index it, and rewrite the email lookup to use it. Check the plan, then decide which of the two approaches survives a change of the JSON shape better.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Triggers for updated_at and an Audit Trail",
+        "concept": "AFTER UPDATE OF, WHEN, OLD and NEW"
+      },
+      {
+        "direction": "previous",
+        "title": "Choose a Composite Index",
+        "concept": "Equality columns first, then the sort column"
+      },
+      {
+        "direction": "next",
+        "title": "Full-Text Search with FTS4",
+        "concept": "An external-content index kept in step by triggers"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "JSON functions and operators",
+      "url": "https://www.sqlite.org/json1.html"
+    },
+    {
+      "title": "Indexes on expressions",
+      "url": "https://www.sqlite.org/expridx.html"
+    },
+    {
+      "title": "Generated columns",
+      "url": "https://www.sqlite.org/gencol.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-json.png",
+    "alt": "Diagram for JSON Columns: ->>, json_each and an Index: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "What `->>`, `->`, a bare label and a missing path return for one event document, and why a text search for `A1` finds an order that only contains `A10`."
+  },
+  "contentDigest": "562cd4a7a91765d8505db99f76ecfe8ad3834e214edec531fc5410b3dff40abc"
+}

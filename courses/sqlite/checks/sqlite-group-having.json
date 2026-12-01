@@ -1,0 +1,57 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-group-having",
+    "patternID": "sqlite-group-having",
+    "projectName": "sqlite-group-having-lab",
+    "source": "/// One SELECT for the monthly sales report. ?1 is the minimum number of distinct\n/// customers a month needs (a JSON number). Columns: month, orders, customers,\n/// net_cents; only paid orders count; ordered by month. See the lesson task.\npub fn monthly_sales_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\n/// A bound parameter: JSON text (bound as TEXT) or a JSON integer (bound as INTEGER).\n#[allow(dead_code)]\n#[derive(Clone, Copy)]\nenum V<'a> {\n    T(&'a str),\n    I(i64),\n}\n\nfn db(sql: &str, params: &[V], read_only: bool) -> String {\n    let values: Vec<String> = params\n        .iter()\n        .map(|value| match value {\n            V::T(text) => quote(text),\n            V::I(number) => number.to_string(),\n        })\n        .collect();\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        values.join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[V], oracle: &str) {\n    let actual = db(sql, params, true);\n    assert!(!failed(&actual), \"the query failed: {actual}\");\n    let expected = db(oracle, &[], true);\n    assert!(!failed(&expected), \"the oracle failed: {expected}\");\n    assert_eq!(actual, expected, \"query result differs from the independent oracle\");\n}\n\nconst EMPTY: &str = \"SELECT 'x' AS month, 0 AS orders, 0 AS customers, 0 AS net_cents WHERE 0\";\n\n/// The same report built from a list of months and one subquery per column.\nfn oracle(minimum: i64) -> String {\n    format!(\n        \"SELECT month, orders, customers, net_cents FROM (\\\n           SELECT m.month AS month, \\\n           (SELECT count(*) FROM orders o WHERE substr(o.placed_at, 1, 7) = m.month AND o.status = 'paid') AS orders, \\\n           (SELECT count(*) FROM (SELECT DISTINCT o.customer_id FROM orders o WHERE substr(o.placed_at, 1, 7) = m.month AND o.status = 'paid')) AS customers, \\\n           (SELECT sum(o.total_cents) - coalesce(sum(o.refunded_cents), 0) FROM orders o WHERE substr(o.placed_at, 1, 7) = m.month AND o.status = 'paid') AS net_cents \\\n           FROM (SELECT DISTINCT substr(placed_at, 1, 7) AS month FROM orders WHERE status = 'paid') AS m) \\\n         WHERE customers >= {minimum} ORDER BY month\"\n    )\n}\n\nfn main() {\n    ok(\"CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, placed_at TEXT NOT NULL, \\\n          status TEXT NOT NULL CHECK (status IN ('paid', 'cancelled')), total_cents INTEGER NOT NULL CHECK (total_cents >= 0), \\\n          refunded_cents INTEGER CHECK (refunded_cents BETWEEN 0 AND total_cents)); \\\n        INSERT INTO orders VALUES (1, 1, '2026-01-05T10:00:00Z', 'paid', 1000, NULL), (2, 2, '2026-01-20T10:00:00Z', 'paid', 2000, 500), \\\n          (3, 1, '2026-01-28T10:00:00Z', 'paid', 500, NULL), (4, 3, '2026-02-02T10:00:00Z', 'cancelled', 9000, NULL), \\\n          (5, 3, '2026-02-10T10:00:00Z', 'paid', 700, NULL), (6, 1, '2026-03-01T10:00:00Z', 'cancelled', 100, NULL), \\\n          (7, 2, '2026-03-03T10:00:00Z', 'paid', 300, 300), (8, 2, '2026-03-20T09:00:00Z', 'paid', 900, NULL);\");\n    let sql = solution::monthly_sales_sql();\n\n    // Cancelled orders never count; a NULL refund means nothing was refunded.\n    same(\n        sql,\n        &[V::I(1)],\n        \"SELECT '2026-01' AS month, 3 AS orders, 2 AS customers, 3000 AS net_cents \\\n         UNION ALL SELECT '2026-02', 1, 1, 700 UNION ALL SELECT '2026-03', 2, 1, 900\",\n    );\n    // The threshold filters groups by distinct customers, not by orders.\n    same(sql, &[V::I(2)], \"SELECT '2026-01' AS month, 3 AS orders, 2 AS customers, 3000 AS net_cents\");\n    same(sql, &[V::I(3)], EMPTY);\n    same(sql, &[V::I(0)], &oracle(0));\n\n    // More data: a fully refunded month, a cancelled-only month and a busy April.\n    ok(\"INSERT INTO orders VALUES (9, 4, '2026-04-01T08:00:00Z', 'paid', 1200, 200), (10, 5, '2026-04-02T08:00:00Z', 'paid', 800, NULL), \\\n          (11, 4, '2026-04-30T23:59:59Z', 'paid', 50, 50), (12, 6, '2026-04-15T12:00:00Z', 'cancelled', 4000, NULL), \\\n          (13, 7, '2026-05-01T00:00:00Z', 'cancelled', 10, NULL), (14, 6, '2026-02-11T10:00:00Z', 'paid', 0, 0);\");\n    for minimum in [1, 2, 3] {\n        same(sql, &[V::I(minimum)], &oracle(minimum));\n    }\n    println!(\"PASS sqlite-group-having\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "monthly_sales_sql with ?1 = 1",
+        "expectedAnswer": "2026-01 3 2 3000, 2026-02 1 1 700, 2026-03 2 1 900"
+      },
+      {
+        "kind": "semantic",
+        "input": "?1 = 2",
+        "expectedAnswer": "only 2026-01, because March has two orders from one customer"
+      },
+      {
+        "kind": "boundary",
+        "input": "?1 = 3",
+        "expectedAnswer": "no rows, with the four columns"
+      },
+      {
+        "kind": "semantic",
+        "input": "a refund of NULL next to a refund of 500",
+        "expectedAnswer": "NULL counts as nothing refunded"
+      },
+      {
+        "kind": "adversarial",
+        "input": "more months, cancelled-only months and full refunds",
+        "expectedAnswer": "equal to a per-month subquery oracle for ?1 = 1, 2 and 3"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-group-having\n",
+    "requiredSourceFragments": [
+      "pub fn monthly_sales_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-group-having\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn monthly_sales_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}

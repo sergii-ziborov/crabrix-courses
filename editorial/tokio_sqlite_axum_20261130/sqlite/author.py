@@ -24,17 +24,19 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from content_a import LESSONS_A  # noqa: E402
 from content_b import LESSONS_B  # noqa: E402
+from content_c import LESSONS_C  # noqa: E402
+from content_d import LESSONS_D  # noqa: E402
 from complete_lesson_illustrations import render_rust  # noqa: E402
 
 TODO = 'todo!("implement the contract")'
 COURSE_META = {
     "id": "sqlite",
     "language": "en",
-    "contentVersion": "1.0.0",
+    "contentVersion": "1.1.0",
     "order": 11,
     "level": "INTERMEDIATE",
     "title": "SQLite for Your App",
-    "subtitle": "Constraints, typed rows, upserts, migrations that keep data, and indexes you can prove",
+    "subtitle": "Why SQLite, constraints, joins and window functions, migrations that keep data, indexes you can prove, triggers, JSON and full-text search",
     "systemImage": "cylinder.split.1x2.fill",
     "theme": "projects",
     "minimumAppVersion": "1.1.8",
@@ -46,7 +48,10 @@ UNITS = [
     ("sqlite-rows-relations", "Rows, Relations and Upserts",
      "Typed results, foreign keys and ON CONFLICT"),
     ("sqlite-migrations", "Schema Migrations", "Versioned changes that keep every row"),
-    ("sqlite-indexes", "Indexes and Query Plans", "Read EXPLAIN QUERY PLAN and choose composite indexes"),
+    ("sqlite-indexes", "Indexes and Query Plans", "Read EXPLAIN QUERY PLAN, choose composite indexes and page with a cursor"),
+    ("sqlite-queries", "Queries That Answer Questions",
+     "LEFT JOIN and NULL, GROUP BY and HAVING, recursive CTEs and window functions"),
+    ("sqlite-app-features", "Features Inside the Database", "Views, triggers, JSON columns and full-text search"),
 ]
 TERMS = [
     ("sqlite-database-file", "Database file", "sqlite-app-database",
@@ -75,6 +80,32 @@ TERMS = [
      "An index on several columns, searchable from its leftmost column onward, that can also deliver rows already sorted."),
     ("sqlite-covering-index", "Covering index", "sqlite-composite-index",
      "An index that contains every column a query needs, so SQLite never reads the table itself."),
+    ("sqlite-library-database", "Embedded database", "sqlite-why-sqlite",
+     "A database engine compiled into your program and storing its data in one file, instead of a separate server process."),
+    ("sqlite-wal", "WAL mode", "sqlite-why-sqlite",
+     "Write-ahead logging: readers keep reading the last committed state while one writer appends to a -wal file; still one writer at a time."),
+    ("sqlite-keyset-pagination", "Keyset pagination", "sqlite-keyset-pagination",
+     "Fetching the next page as the rows after the last row shown, (created_at, id) < (?1, ?2), instead of skipping rows with OFFSET."),
+    ("sqlite-left-join", "LEFT JOIN", "sqlite-left-join",
+     "A join that keeps every row of the left table and fills the right table's columns with NULL when nothing matches."),
+    ("sqlite-having", "HAVING", "sqlite-group-having",
+     "The filter that runs after GROUP BY and keeps or drops whole groups by their aggregates; WHERE filters rows before grouping."),
+    ("sqlite-recursive-cte", "Recursive CTE", "sqlite-recursive-cte",
+     "WITH RECURSIVE: a starting query plus a step that SQLite repeats on the rows it just produced, for trees and sequences."),
+    ("sqlite-window-function", "Window function", "sqlite-window-functions",
+     "A function with OVER (…) that computes a value for each row from other rows of its partition, such as a running total or rank()."),
+    ("sqlite-window-frame", "Window frame", "sqlite-window-functions",
+     "The rows a window function sees for the current row; by default up to the current row and all its peers with the same ORDER BY value."),
+    ("sqlite-view", "View", "sqlite-views",
+     "A named SELECT stored in the schema; it holds no rows and runs against the current tables every time it is queried."),
+    ("sqlite-trigger", "Trigger", "sqlite-triggers",
+     "SQL that SQLite runs for each row changed by an INSERT, UPDATE or DELETE on a table, inside the same statement, with OLD and NEW values."),
+    ("sqlite-json-each", "json_each", "sqlite-json",
+     "A table-valued function that turns a JSON array or object into one row per element, so ordinary SQL can filter and aggregate it."),
+    ("sqlite-expression-index", "Expression index", "sqlite-json",
+     "An index on an expression such as doc ->> '$.customer.email'; SQLite uses it only when a query writes the same expression."),
+    ("sqlite-full-text-index", "Full-text index", "sqlite-full-text-search",
+     "An FTS4 virtual table that maps every word to the rows containing it, searched with MATCH, prefixes and phrases."),
 ]
 PROSE = ("summary", "explanation", "rule", "task", "success", "question", "feedback", "exampleCaption")
 
@@ -162,8 +193,10 @@ def lab_files(lesson: dict, lab: dict) -> None:
 
 
 def main() -> None:
-    sources = LESSONS_A + LESSONS_B
-    assert len({s["id"] for s in sources}) == len(sources) == 11
+    # "Why SQLite" opens the first unit; the order inside each unit follows this list.
+    why, *rest_c = LESSONS_C
+    sources = [why] + LESSONS_A + LESSONS_B + rest_c + LESSONS_D
+    assert len({s["id"] for s in sources}) == len(sources) == 21
     if COURSE.exists():
         shutil.rmtree(COURSE)
     unit_lessons: dict[str, list[str]] = {uid: [] for uid, _, _ in UNITS}

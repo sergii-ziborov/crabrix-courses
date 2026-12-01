@@ -1,0 +1,86 @@
+{
+  "id": "sqlite-full-text-search",
+  "parentID": "sqlite-app-features",
+  "order": 3,
+  "title": "Full-Text Search with FTS4",
+  "concept": "An FTS4 index over your table, kept in step by triggers, and user input turned into a safe MATCH expression",
+  "minutes": 35,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "An FTS4 virtual table indexes the words of your notes, so `MATCH` finds notes by words and prefixes in milliseconds; triggers keep it in step with the table, and Rust turns what a user typed into a MATCH expression that cannot be malformed.",
+    "rule": "Index the table with an external-content FTS4 table and `tokenize=unicode61`, keep it in step with BEFORE and AFTER triggers, run `rebuild` once for existing rows, and build MATCH expressions from words you extracted in Rust, never from raw input.",
+    "explanation": "`WHERE title LIKE '%' || ?1 || '%'` finds text, but it reads every row, finds `cat` inside `education`, and cannot ask for two words in any order. A full-text index stores, for every word, the rows that contain it. `CREATE VIRTUAL TABLE notes_fts USING fts4(content='notes', title, body, tokenize=unicode61)` creates one for `notes`: `content='notes'` makes it an external-content table that keeps only the index and reads the text from `notes`, `docid` is the id of the note, and `tokenize=unicode61` splits text into words, folds case for every alphabet and removes accents, so `cafe` finds `CAFÉ`. The default `simple` tokenizer folds ASCII letters only, and `CAFÉ` would then not match `café`.\n\nWhy FTS4 and not FTS5, SQLite's newer engine? Through the Crabrix host, `CREATE VIRTUAL TABLE … USING fts5` succeeds, but every insert and query then fails with `authorization denied`, because FTS5 reads `PRAGMA data_version` internally and the host denies every PRAGMA. FTS4 asks for `PRAGMA page_size`, is told no, and falls back to a default. On a desktop, rusqlite's `bundled` feature compiles FTS5 in, and the concepts of this lesson carry over directly.\n\nAn external-content index does not follow its table by itself. Four triggers keep it in step: `BEFORE UPDATE` and `BEFORE DELETE` run `DELETE FROM notes_fts WHERE docid = OLD.id`, `AFTER UPDATE` and `AFTER INSERT` run `INSERT INTO notes_fts (docid, title, body) VALUES (NEW.id, NEW.title, NEW.body)`. The delete must happen before the change, because FTS4 reads the old text from `notes` to know which words to remove; after the change it would read the new text, and the old words would stay in the index. Rows that existed before the index need one `INSERT INTO notes_fts (notes_fts) VALUES ('rebuild')`.\n\nSearch with `WHERE notes_fts MATCH ?1` and join `notes` on `notes.id = notes_fts.docid`. The query language is small: words separated by spaces must all appear, `data*` matches every word that starts with `data`, `\"exact phrase\"` matches neighbouring words, and `OR`, `NOT`, `NEAR` and parentheses are operators. That language is the problem with user input: `\"rust` or `rust OR` fails with `malformed MATCH expression`, and `rust NOT ownership` silently excludes notes. A bound parameter keeps the input out of the SQL, but the MATCH expression is itself a little language, so build it in Rust: take the runs of letters and digits (`char::is_alphanumeric`), lowercase them, append `*` and join them with spaces. Then `C++ & Café!` becomes `c* café*`, and text without any word gives `None`, which the screen shows as \"type something to search\".\n\nFTS4 has no built-in relevance ranking; `matchinfo()` returns raw counts that a ranking function registered by the application would turn into a score, and the host offers no way to register one. Order results by something meaningful such as `updated_at`, and show where a note matched with `snippet(notes_fts, '[', ']', '…', -1, 8)`. A column filter, `title:rust`, restricts a word to one column.\n\nTerminal practice: Create `notes` with three rows in `notes.db`, run your setup script with `.read`, then `sqlite3 notes.db \"SELECT docid FROM notes_fts WHERE notes_fts MATCH 'data*'\"`. Try `MATCH '\"rust'` and read the error. Update a note's title and check that the old word no longer matches the index itself, then compare `tokenize=unicode61` with the default tokenizer on `CAFÉ`.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "const SETUP: &str = \"\\\nCREATE VIRTUAL TABLE bookmarks_fts USING fts4(content='bookmarks', title, url, tokenize=unicode61);\nINSERT INTO bookmarks_fts (bookmarks_fts) VALUES ('rebuild');\";\nconst SEARCH: &str = \"\\\nSELECT b.id, snippet(bookmarks_fts, '[', ']', '…', -1, 8) AS excerpt\nFROM bookmarks_fts JOIN bookmarks AS b ON b.id = bookmarks_fts.docid\nWHERE bookmarks_fts MATCH ?1\";\n\n// One exact phrase: the words in this order, next to each other. A double quote typed\n// by the user would end the phrase early, so it is dropped first.\nfn phrase(input: &str) -> Option<String> {\n    let words: Vec<&str> = input.split(|c: char| c == '\"' || c.is_whitespace()).filter(|w| !w.is_empty()).collect();\n    (!words.is_empty()).then(|| format!(\"\\\"{}\\\"\", words.join(\" \")))\n}\n\nfn main() {\n    println!(\"{SETUP}\\n{SEARCH}\");\n    for input in [\"rust ownership\", \"say \\\"hi\", \"   \"] {\n        println!(\"{input:?} -> {:?}\", phrase(input));\n    }\n}\n",
+    "exampleCaption": "An FTS4 index for bookmarks and a phrase search with `snippet()`: the user's words become one quoted phrase, after any double quote has been dropped.",
+    "practiceCode": "/// One SQL script: an FTS4 index notes_fts over notes (title, body) that stores no\n/// copy of the text, the triggers that keep it in step with notes, and a rebuild that\n/// indexes the notes that already exist. See the lesson task.\npub fn search_setup_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// One SELECT: ids and titles of the notes whose index entry matches ?1, ordered by id.\npub fn search_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// Turns what a user typed into an FTS4 MATCH expression: every word becomes a prefix\n/// term and every word must match. None when the text contains no word at all.\npub fn match_expression(input: &str) -> Option<String> {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, implement three functions for `notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '')`. `search_setup_sql` returns one script: an FTS4 table `notes_fts` over `title` and `body` with `content='notes'` and `tokenize=unicode61`, the triggers that keep it in step with inserts, updates and deletes of `notes`, and a `rebuild` that indexes the notes that already exist. `search_sql` returns `id, title` of the notes whose index entry matches `?1`, ordered by `id`. `match_expression(input)` turns what a user typed into the MATCH expression: every run of letters and digits is a word, every word must match as a prefix (`word*`), and text without any word returns `None`. Punctuation, quotes and operator words in the input must never cause a syntax error.",
+    "success": "The private caller finds notes that existed before the setup, combines words and prefixes, ignores case and accents, survives quotes, operators and punctuation, gets `None` for text without words, and sees inserts, edits and deletes in the search results and in the index itself.",
+    "question": "The external-content index is kept in step by triggers. Why must the trigger that removes a note's words from `notes_fts` run BEFORE the UPDATE rather than after it?",
+    "answers": [
+      "FTS4 reads the old text from `notes` to find the words to remove; after the update it would read the new text and leave the old words behind",
+      "AFTER triggers cannot write to virtual tables",
+      "BEFORE triggers run faster than AFTER triggers",
+      "The order does not matter for an external-content table"
+    ],
+    "correctAnswer": 0,
+    "feedback": "An external-content FTS4 table stores no text of its own. To delete a row's entries it reads the row from `notes`, so the row must still hold the old text when the delete runs.",
+    "recall": [
+      {
+        "question": "Why does this setup fail through the Crabrix host, and what works instead?",
+        "code": "CREATE VIRTUAL TABLE notes_fts USING fts5(title, body);\nINSERT INTO notes_fts VALUES ('Rust', 'ownership');",
+        "answer": "FTS5 reads `PRAGMA data_version` internally, and the host denies every PRAGMA, so the insert fails with `authorization denied`. FTS4 falls back when its PRAGMA is denied: `USING fts4(…)` works on the device."
+      },
+      {
+        "question": "What does `match_expression` return for `\"rust OR`, and why not pass the input to MATCH as it is?",
+        "answer": "`rust* or*`. Passed as typed, the unbalanced quote and the trailing operator fail with `malformed MATCH expression`; extracting words in Rust leaves nothing the MATCH language could read as syntax."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“The search text is a bound parameter, so whatever the user types is safe in MATCH.”",
+    "correction": "Binding keeps the text out of the SQL, but MATCH parses the bound value as its own query language. Quotes and operator words can still make it fail or change its meaning, so build the expression from extracted words.",
+    "traceSteps": [
+      {
+        "title": "Index",
+        "detail": "The setup creates `notes_fts`, four triggers and a `rebuild`, so notes 1 to 4 are searchable at once."
+      },
+      {
+        "title": "Build the expression",
+        "detail": "`Café LISBON` becomes `café* lisbon*`; unicode61 folds both, so note 3, `CAFÉ list` in Lisbon, matches."
+      },
+      {
+        "title": "Stay in step",
+        "detail": "Editing note 2 deletes its old words before the update and inserts the new ones after it, so `ownership` no longer matches."
+      }
+    ],
+    "transferChallenge": "Add a search that matches words only in the title (`title:rust*`) when the user starts the query with `t:`, and show the matching words with `snippet()` in the result.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "JSON Columns: ->>, json_each and an Index",
+        "concept": "Read, unnest and index JSON stored in a TEXT column"
+      },
+      {
+        "direction": "previous",
+        "title": "Values Travel as Parameters",
+        "concept": "Placeholders, typed values and allowlists"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "FTS3 and FTS4",
+      "url": "https://www.sqlite.org/fts3.html"
+    },
+    {
+      "title": "FTS5",
+      "url": "https://www.sqlite.org/fts5.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-full-text-search.png",
+    "alt": "Diagram for Full-Text Search with FTS4: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "An FTS4 index for bookmarks and a phrase search with `snippet()`: the user's words become one quoted phrase, after any double quote has been dropped."
+  },
+  "contentDigest": "a4c790418e8fed804e992a1be4e28fc3610f5abbb38220c328bf0a497e1fe9c9"
+}

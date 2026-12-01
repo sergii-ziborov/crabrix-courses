@@ -1,0 +1,96 @@
+{
+  "recorded": "2026-12-01",
+  "machine": "Apple M4, 24 GiB RAM, macOS 27.2 (26B5091g), internal SSD (APFS)",
+  "provided": {
+    "source": "Measurements supplied with the task (1 December 2026, same Mac); quoted unchanged in sqlite-why-sqlite.",
+    "rustBinaryBytes": {
+      "rusqlite 0.43 bundled (SQLite 3.54.1), open + CREATE TABLE + INSERT, release": 2300368,
+      "empty Rust program, release": 435056
+    },
+    "maxRssMiB": {
+      "rusqlite program": 3.2,
+      "empty Rust program": 1.8
+    },
+    "postgres": "postgres:17-alpine idle container: 21.6 MiB across 6 processes (docker stats, excluding the Docker VM)"
+  },
+  "throughput": {
+    "program": "measurements/rust-sqlite-throughput (rusqlite 0.43.0, feature bundled, SQLite 3.54.1; rustc 1.99.0; cargo build --release --offline)",
+    "method": "Each run deletes and recreates its database files in /tmp/crabrix-bench/throughput-db. Inserts: 10,000 rows (email TEXT, n INTEGER) through one prepared statement, (a) each in its own autocommit transaction with the default rollback journal (DELETE) and synchronous=FULL, (b) all inside one transaction, (c) autocommit after PRAGMA journal_mode=WAL and synchronous=NORMAL; the time includes the final COMMIT and a count(*) check. Lookups: 100,000 rows, 1,000 point queries SELECT id FROM t WHERE email = ?1 with a prepared statement, first without an index (full scan), then after CREATE INDEX t_email ON t (email), confirmed with EXPLAIN QUERY PLAN. Seven consecutive runs; the lesson quotes the medians, rounded.",
+    "runs": [
+      {
+        "sqlite": "3.54.1",
+        "insertsPerSecondAutocommit": 3211,
+        "insertsPerSecondOneTransaction": 4729530,
+        "insertsPerSecondWalNormalAutocommit": 146392,
+        "lookupMicrosNoIndex": 1098.4,
+        "lookupMicrosIndex": 3.94
+      },
+      {
+        "sqlite": "3.54.1",
+        "insertsPerSecondAutocommit": 4040,
+        "insertsPerSecondOneTransaction": 4734102,
+        "insertsPerSecondWalNormalAutocommit": 142318,
+        "lookupMicrosNoIndex": 1223.6,
+        "lookupMicrosIndex": 3.47
+      },
+      {
+        "sqlite": "3.54.1",
+        "insertsPerSecondAutocommit": 3834,
+        "insertsPerSecondOneTransaction": 4910284,
+        "insertsPerSecondWalNormalAutocommit": 147680,
+        "lookupMicrosNoIndex": 1099.4,
+        "lookupMicrosIndex": 3.67
+      },
+      {
+        "sqlite": "3.54.1",
+        "insertsPerSecondAutocommit": 3921,
+        "insertsPerSecondOneTransaction": 1972322,
+        "insertsPerSecondWalNormalAutocommit": 69611,
+        "lookupMicrosNoIndex": 1167.2,
+        "lookupMicrosIndex": 3.83
+      },
+      {
+        "sqlite": "3.54.1",
+        "insertsPerSecondAutocommit": 3122,
+        "insertsPerSecondOneTransaction": 4442389,
+        "insertsPerSecondWalNormalAutocommit": 145905,
+        "lookupMicrosNoIndex": 1185.4,
+        "lookupMicrosIndex": 4.07
+      },
+      {
+        "sqlite": "3.54.1",
+        "insertsPerSecondAutocommit": 5225,
+        "insertsPerSecondOneTransaction": 4652604,
+        "insertsPerSecondWalNormalAutocommit": 143595,
+        "lookupMicrosNoIndex": 1313.4,
+        "lookupMicrosIndex": 3.76
+      },
+      {
+        "sqlite": "3.54.1",
+        "insertsPerSecondAutocommit": 3929,
+        "insertsPerSecondOneTransaction": 4746461,
+        "insertsPerSecondWalNormalAutocommit": 146501,
+        "lookupMicrosNoIndex": 1181.5,
+        "lookupMicrosIndex": 3.75
+      }
+    ],
+    "median": {
+      "insertsPerSecondAutocommit": 3921,
+      "insertsPerSecondOneTransaction": 4729530,
+      "insertsPerSecondWalNormalAutocommit": 145905,
+      "lookupMicrosNoIndex": 1181.5,
+      "lookupMicrosIndex": 3.76
+    }
+  },
+  "behaviour": {
+    "program": "measurements/rusqlite-behaviour (rusqlite 0.43.0 bundled, SQLite 3.54.1)",
+    "observed": [
+      "PRAGMA recursive_triggers defaults to 0",
+      "table rebuild while a view reads the table: ALTER TABLE notes_v2 RENAME TO notes fails with 'error in view active_notes: no such table: main.notes'",
+      "ALTER TABLE notes DROP COLUMN archived used by a view fails with 'error in view active_notes after drop column: no such column: archived'",
+      "CREATE VIEW broken AS SELECT nope FROM notes succeeds; a later RENAME COLUMN then fails with 'error in view broken: no such column: nope'",
+      "FTS5 is compiled in (CREATE VIRTUAL TABLE ... USING fts5 and INSERT succeed)",
+      "UPDATE ... RETURNING version returns 1 while an AFTER UPDATE trigger stored 2"
+    ]
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "id": "sqlite-why-sqlite",
+  "parentID": "sqlite-foundations",
+  "order": 0,
+  "title": "Why SQLite",
+  "concept": "A library inside your program, one writer with many readers, and when a server database fits better",
+  "minutes": 20,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "SQLite runs inside your program and keeps a whole database in one file: small, fast for one app, easy to copy, and limited to one writer at a time.",
+    "rule": "Choose SQLite when one app on one machine owns its data; choose a server database such as PostgreSQL when several machines write at once or other programs must reach the data over a network. The SQL you learn here carries over to both.",
+    "explanation": "PostgreSQL and MySQL are servers. They run as their own processes, own the database files, and your program sends SQL to them over a socket, as one client among many. SQLite is a library. The database engine is compiled into your program, a query is an ordinary function call in your own process, and the database is one file on disk, accompanied while it works by a `-journal` file or, in WAL mode, by `-wal` and `-shm` files. There is nothing to install, start, configure or keep running, and copying the closed file copies the whole database. That is why SQLite ships inside phones, browsers and desktop apps.\n\nMeasured on an Apple M4 Mac on 1 December 2026: a release build of a Rust program that opens a database with rusqlite 0.43 (which compiles SQLite 3.54.1 into the binary), creates a table and inserts a row is 2.19 MiB, while an empty Rust program is 0.41 MiB. The whole database engine adds about 1.8 MiB (1.9 MB). That run peaks at about 3.2 MiB of memory against 1.8 MiB for the empty program. An idle `postgres:17-alpine` container, before any client connects, uses 21.6 MiB across 6 processes, as reported by `docker stats` without Docker's own virtual machine.\n\nThe price of living in one file is concurrency. Any number of connections can read, but only one can write at a time. In the default rollback-journal mode a writer also keeps readers out while it commits. In WAL (write-ahead log) mode, readers keep reading the last committed state while one writer appends to the `-wal` file, which suits an app with one writer and a few readers. A second writer still waits; when its busy timeout runs out it gets `database is locked`. WAL needs every process on the same machine, because they share memory through the `-shm` file, so a database on a network drive is a bad idea. The Crabrix host keeps the rollback journal, waits up to one second for a lock and does not let you send PRAGMA, so on the device your program, the terminal and the database browser simply take turns.\n\nEach commit waits until the data is safely on disk, and that wait dominates small writes. In the same setup, 10,000 inserts that each committed on their own ran at about 3,900 rows per second (255 µs per row, median of seven runs). The same inserts inside one transaction ran at about 4.7 million rows per second, and WAL with `synchronous=NORMAL` lifted the one-commit-per-row case to about 146,000 rows per second. An index matters just as much: finding one row among 100,000 by an unindexed email took about 1.2 ms, and about 3.8 µs with an index. The lessons on transactions and indexes turn these numbers into habits.\n\nMove to a server database when the shape of the system demands it, not because SQLite feels small. The clear signals: several machines, such as two API servers behind a load balancer, write the same data; programs other than yours must reach the data over a network; many users write at the same moment for long stretches; or you need what a server adds, such as roles and permissions per user, replication and failover. A phone app, a desktop tool, a command-line program and a website served by one machine with modest write traffic are all good SQLite territory.\n\nThe SQL carries over. `SELECT`, joins, `GROUP BY`, CTEs, window functions, `INSERT … ON CONFLICT DO UPDATE` and `RETURNING` read the same in PostgreSQL. The differences sit at the edges: PostgreSQL writes parameters as `$1` instead of `?1`, enforces column types strictly where SQLite converts values unless a table is `STRICT`, has real `boolean` and `timestamptz` types where SQLite stores 0/1 and ISO-8601 text, and reads JSON with `doc ->> 'sku'` where SQLite also accepts the path `'$.sku'`.\n\nIn Rust on a desktop, rusqlite is the thin, synchronous wrapper used for the measurements above. sqlx is asynchronous, keeps a pool of connections and can check queries against a real schema at compile time with its `query!` macros, for SQLite, PostgreSQL and MySQL. ORMs such as Diesel and SeaORM build SQL from Rust code. This course writes SQL directly, for two reasons. On the device your Rust program runs as WebAssembly inside the app and reaches the app's own SQLite through the Crabrix host bridge instead of linking a copy, so no crate stands between you and the database. And the SQL you write here is what rusqlite and sqlx send unchanged and what an ORM generates for you; constraints, transactions and query plans matter whichever of them writes it.\n\nTerminal practice: Run `sqlite3 app.db \"SELECT sqlite_version()\"` to see which SQLite your device runs, then `sqlite3 app.db \"CREATE TABLE IF NOT EXISTS t (x)\"` and open `app.db` from the project's file list: the whole database is that one file. Finish `choose` in the practice code for three apps you know and write down which signal decided each answer.",
+    "exampleCode": "// Measured 1 Dec 2026 on an Apple M4 Mac.\nconst EMPTY_BINARY_MIB: f64 = 0.41;\nconst RUSQLITE_BINARY_MIB: f64 = 2.19; // rusqlite 0.43, bundled SQLite 3.54.1, release build\n\nfn main() {\n    let added = RUSQLITE_BINARY_MIB - EMPTY_BINARY_MIB;\n    println!(\"SQLite linked into the program adds {added:.2} MiB ({:.1} MB)\", added * 1.048_576);\n\n    // Peak memory of a whole run (open, CREATE TABLE, INSERT) next to an idle server.\n    let memory = [\n        (\"empty Rust program, max RSS\", 1.8),\n        (\"Rust + SQLite: open, create, insert, max RSS\", 3.2),\n        (\"postgres:17-alpine, idle, 6 processes\", 21.6),\n    ];\n    for (what, mib) in memory {\n        println!(\"{what:<46} {mib:>5.1} MiB\");\n    }\n\n    // 10,000 inserts into a file database, median of seven runs.\n    let rows_per_second = [\n        (\"one transaction per row (autocommit)\", 3_921.0),\n        (\"autocommit in WAL mode, synchronous=NORMAL\", 145_905.0),\n        (\"all rows in one transaction\", 4_729_530.0),\n    ];\n    for (how, rate) in rows_per_second {\n        println!(\"{how:<46} {:>9.2} µs per row\", 1e6 / rate);\n    }\n}\n",
+    "exampleCaption": "Measured: what SQLite adds to a Rust program, an idle PostgreSQL server for comparison, and the cost of one commit per row.",
+    "practiceCode": "// Describe a few apps you know and let `choose` say where their data should live.\n// Add the questions this lesson raises: how many machines write at the same time,\n// and does anything other than this app need to reach the data over a network?\nstruct App {\n    name: &'static str,\n    machines_that_write: u32,\n    needs_network_access: bool,\n}\n\nfn choose(app: &App) -> &'static str {\n    if app.machines_that_write > 1 {\n        \"PostgreSQL: several machines write\"\n    } else {\n        \"SQLite: not decided yet, finish the rules\"\n    }\n}\n\nfn main() {\n    let apps = [\n        App { name: \"habit tracker on a phone\", machines_that_write: 1, needs_network_access: false },\n        App { name: \"shop API on three servers\", machines_that_write: 3, needs_network_access: true },\n        App { name: \"team wiki on one server\", machines_that_write: 1, needs_network_access: true },\n    ];\n    for app in &apps {\n        println!(\"{:<28} -> {} (network: {})\", app.name, choose(app), app.needs_network_access);\n    }\n}\n",
+    "task": "Finish `choose` in `practiceCode`: return SQLite or PostgreSQL for each app and name the deciding signal (several writing machines, network access by other programs, sustained concurrent writes). Add two apps of your own, then run `sqlite3 app.db \"SELECT sqlite_version()\"` in the terminal and note the version.",
+    "success": "Every app gets a database and a reason taken from the lesson: the habit tracker and the team wiki stay on SQLite, the shop API on three servers moves to PostgreSQL, and your own apps follow the same rules.",
+    "question": "Two API servers behind a load balancer both write orders to the same database. Which choice fits?",
+    "answers": [
+      "SQLite on a network drive both servers mount",
+      "One SQLite file per server, merged every night",
+      "A server database such as PostgreSQL that both servers connect to",
+      "SQLite in WAL mode, because WAL allows several writers"
+    ],
+    "correctAnswer": 2,
+    "feedback": "Several machines write the same data, which is the clearest signal for a server database. WAL still allows one writer at a time and needs every process on one machine, so a shared network drive does not fix it.",
+    "recall": [
+      {
+        "question": "What does WAL mode change for readers and writers, and what does it not change?",
+        "answer": "Readers keep reading the last committed state while one writer works, instead of waiting for its commit. It does not allow two writers at once, and every process must run on the same machine, because they share memory through the `-shm` file."
+      },
+      {
+        "question": "Why did 10,000 inserts run about a thousand times faster inside one transaction than with one commit per row?",
+        "answer": "Every commit waits until the data is safely on disk. With autocommit that wait happens 10,000 times; inside one transaction it happens once, and each insert is only work in memory until the commit."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“SQLite is a toy for prototypes; a real app needs a database server.”",
+    "correction": "SQLite is a full SQL database built for one app on one machine, and it ships inside phones, browsers and desktop apps. A server database is the right tool when several machines or programs write to the data, not when an app becomes serious.",
+    "traceSteps": [
+      {
+        "title": "Open",
+        "detail": "rusqlite opens `app.db` with a function call inside the process; no server is started, and the engine adds about 1.8 MiB to the binary."
+      },
+      {
+        "title": "Write",
+        "detail": "One writer holds the lock and commits; in WAL mode readers keep reading the last committed state meanwhile."
+      },
+      {
+        "title": "Decide",
+        "detail": "One app on one machine stays on SQLite; several writing machines or network clients move to PostgreSQL with the same SQL."
+      }
+    ],
+    "transferChallenge": "Take an app you have built or used and list every program that writes its data and where each one runs. Decide SQLite or PostgreSQL, and write down the one change to the system that would flip your answer.",
+    "connections": [
+      {
+        "direction": "next",
+        "title": "Your App's Database in Crabrix",
+        "concept": "One SQLite file, reached from the terminal, your program and the database browser"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "Appropriate uses for SQLite",
+      "url": "https://www.sqlite.org/whentouse.html"
+    },
+    {
+      "title": "Write-ahead logging",
+      "url": "https://www.sqlite.org/wal.html"
+    },
+    {
+      "title": "SQLite is serverless",
+      "url": "https://www.sqlite.org/serverless.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-why-sqlite.png",
+    "alt": "Diagram for Why SQLite: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Measured: what SQLite adds to a Rust program, an idle PostgreSQL server for comparison, and the cost of one commit per row."
+  },
+  "contentDigest": "857c2162ed2db68f7bbce9337697b0d7f3e60024d2e3b67b48065a641d39fbd8"
+}

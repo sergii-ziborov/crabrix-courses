@@ -1,0 +1,86 @@
+{
+  "id": "sqlite-group-having",
+  "parentID": "sqlite-queries",
+  "order": 1,
+  "title": "GROUP BY, HAVING and Aggregates",
+  "concept": "WHERE filters rows, HAVING filters groups, and aggregates skip NULL",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "`GROUP BY` turns rows into groups and aggregates such as `count`, `sum` and `count(DISTINCT …)` summarise each group; `WHERE` decides which rows enter, `HAVING` which groups come out.",
+    "rule": "Filter rows in `WHERE` before grouping and groups in `HAVING` after it, select only grouped columns and aggregates, count distinct things with `count(DISTINCT …)`, and replace NULL with `coalesce` before arithmetic inside an aggregate.",
+    "explanation": "A monthly sales report turns many orders into one row per month. `GROUP BY substr(placed_at, 1, 7)` puts all orders of `2026-01` into one group, and each aggregate reduces a group to one value: `count(*)` counts its rows, `count(DISTINCT customer_id)` its different customers and `sum(…)` adds a column. SQLite runs the clauses in a fixed order: `FROM` and `WHERE` choose rows, `GROUP BY` forms groups, `HAVING` keeps or drops whole groups, then `SELECT` computes the output and `ORDER BY` sorts it. Never rely on the order of groups; say `ORDER BY month`.\n\nThat order explains the two filters. Cancelled orders must not count at all, so `status = 'paid'` belongs in `WHERE`, before any group exists. \"Months with at least two customers\" is a fact about a finished group, so it belongs in `HAVING count(DISTINCT customer_id) >= ?1`. An aggregate in `WHERE` is an error (`misuse of aggregate: count()`), and a plain column in `HAVING`, such as `HAVING status = 'paid'`, is worse: SQLite accepts it and tests the value from one arbitrary row of the group, so the report silently includes cancelled orders.\n\nThat leniency is SQLite-specific. PostgreSQL rejects a selected column that is neither grouped, aggregated nor determined by a grouped primary key; SQLite returns a value from some row of the group. The one documented exception is a query with a single `min()` or `max()`, where the bare columns come from the row that holds the minimum or maximum. Keep every selected column either in `GROUP BY` or inside an aggregate, and the query means the same in both databases.\n\nAggregates skip NULL. `count(refunded_cents)` counts only orders with a refund, and `sum()` of a group with no non-NULL value is NULL, not 0 (`total()` returns 0.0 instead). Arithmetic is different: `total_cents - refunded_cents` is NULL when the refund is NULL, and `sum` then skips the whole order, so a 1000-cent order without a refund adds nothing. Write `sum(total_cents - coalesce(refunded_cents, 0))`. And count the right thing: `count(customer_id)` counts orders that have a customer, `count(DISTINCT customer_id)` counts customers.\n\nThe threshold arrives as a parameter, and its type matters. `count(DISTINCT customer_id) >= ?1` compares an integer with the bound value. Bound as the JSON number 2 it works; bound as the text `\"2\"` the comparison is between an integer and text, which SQLite orders as always smaller, so no month qualifies. The lab's caller sends a JSON number, as the parameters lesson recommends.\n\nTerminal practice: Create the lab's `orders` table in `shop.db` with the eight orders from the task and run your query with `1` in place of `?1`. Move `status = 'paid'` into `HAVING` and compare the February row, then replace `coalesce(refunded_cents, 0)` with `refunded_cents` and compare January. Finally run `SELECT count(*) >= '2', count(*) >= 2 FROM orders` and explain the two results.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "use std::collections::{BTreeMap, HashSet};\n\nconst DAILY: &str = \"\\\nSELECT day, count(*) AS visits, count(DISTINCT visitor) AS visitors,\n       sum(coalesce(seconds, 0)) AS seconds\nFROM visits\nWHERE bot = 0\nGROUP BY day\nHAVING count(DISTINCT visitor) >= ?1\nORDER BY day\";\n\nfn main() {\n    println!(\"{DAILY}\");\n    // (day, visitor, seconds or NULL, bot)\n    let visits = [\n        (\"03-01\", \"ann\", Some(30), false),\n        (\"03-01\", \"ann\", None, false),\n        (\"03-01\", \"ben\", Some(5), false),\n        (\"03-02\", \"ann\", Some(12), false),\n        (\"03-02\", \"crawler\", Some(1), true),\n    ];\n    let mut groups: BTreeMap<&str, Vec<(&str, Option<i64>)>> = BTreeMap::new();\n    for (day, visitor, seconds, bot) in visits {\n        if !bot {\n            groups.entry(day).or_default().push((visitor, seconds)); // WHERE runs before grouping\n        }\n    }\n    for (day, rows) in &groups {\n        let visitors: HashSet<&str> = rows.iter().map(|r| r.0).collect();\n        // sum() skips NULLs; seconds - something with a NULL operand would be NULL instead.\n        let seconds: i64 = rows.iter().map(|r| r.1.unwrap_or(0)).sum();\n        let keep = visitors.len() >= 2; // HAVING runs on each finished group\n        println!(\"{day}: visits={} visitors={} seconds={seconds} kept with ?1 = 2: {keep}\", rows.len(), visitors.len());\n    }\n}\n",
+    "exampleCaption": "Visits per day: WHERE drops the crawler first, `count(DISTINCT visitor)` counts people, and HAVING keeps days with two.",
+    "practiceCode": "/// One SELECT for the monthly sales report. ?1 is the minimum number of distinct\n/// customers a month needs (a JSON number). Columns: month, orders, customers,\n/// net_cents; only paid orders count; ordered by month. See the lesson task.\npub fn monthly_sales_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, return one SELECT for `orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, placed_at TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('paid', 'cancelled')), total_cents INTEGER NOT NULL, refunded_cents INTEGER)`. `?1` is the minimum number of distinct customers, sent as a JSON number. Count only orders with `status = 'paid'`, group them by month (`substr(placed_at, 1, 7)`, for example `2026-01`), and return `month`, `orders` (paid orders), `customers` (distinct `customer_id`) and `net_cents` (the sum of `total_cents` minus `refunded_cents`, where a NULL refund means nothing was refunded). Keep only months whose `customers` is at least `?1`, ordered by `month`.",
+    "success": "The private caller checks thresholds 1, 2 and 3 against literal results, then adds orders and compares thresholds 1 to 3 with an oracle that computes each column with its own subquery.",
+    "question": "Which clause keeps only the months in which at least two different customers paid?",
+    "answers": [
+      "`WHERE count(DISTINCT customer_id) >= 2`",
+      "`HAVING count(DISTINCT customer_id) >= 2`",
+      "`HAVING count(customer_id) >= 2`",
+      "`WHERE customer_id >= 2`"
+    ],
+    "correctAnswer": 1,
+    "feedback": "The condition is about a finished group, so it goes in HAVING, and it counts different customers, so it needs DISTINCT. An aggregate in WHERE is an error, and `count(customer_id)` counts orders.",
+    "recall": [
+      {
+        "question": "An order has `total_cents = 1000` and `refunded_cents` NULL. What does it add to `sum(total_cents - refunded_cents)`, and how do you fix the expression?",
+        "answer": "Nothing: `1000 - NULL` is NULL, and `sum` skips NULL values. Write `sum(total_cents - coalesce(refunded_cents, 0))` so a missing refund counts as 0."
+      },
+      {
+        "question": "Why does SQLite accept this query, and why is the result wrong?",
+        "code": "SELECT substr(placed_at, 1, 7) AS month, count(*)\nFROM orders\nGROUP BY month\nHAVING status = 'paid';",
+        "answer": "SQLite allows a bare column in HAVING and takes `status` from one arbitrary row of each group. Cancelled orders are still counted, and a month may vanish or stay depending on that row. Filter rows with `WHERE status = 'paid'`."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“WHERE and HAVING are two spellings of the same filter.”",
+    "correction": "WHERE removes rows before groups exist; HAVING removes whole groups after the aggregates are computed. A row condition in HAVING tests one arbitrary row of the group.",
+    "traceSteps": [
+      {
+        "title": "Filter rows",
+        "detail": "`WHERE status = 'paid'` drops orders 4 and 6 before any month is formed."
+      },
+      {
+        "title": "Aggregate",
+        "detail": "January gets 3 orders, 2 distinct customers and 1000 + 1500 + 500 = 3000 net cents."
+      },
+      {
+        "title": "Filter groups",
+        "detail": "With `?1 = 2`, `HAVING count(DISTINCT customer_id) >= ?1` keeps January and drops March, whose two orders come from one customer."
+      }
+    ],
+    "transferChallenge": "Add a column `refund_share`: the refunded cents as a percentage of the paid total for the month, rounded to one decimal, and decide what it should show for a month whose paid total is 0.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "LEFT JOIN, NULL and Counting Nothing",
+        "concept": "Keep rows without matches and count only what exists"
+      },
+      {
+        "direction": "next",
+        "title": "Walk a Tree with WITH RECURSIVE",
+        "concept": "A recursive CTE with depth, path and a loop guard"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "SELECT: GROUP BY and HAVING",
+      "url": "https://www.sqlite.org/lang_select.html"
+    },
+    {
+      "title": "Aggregate functions",
+      "url": "https://www.sqlite.org/lang_aggfunc.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-group-having.png",
+    "alt": "Diagram for GROUP BY, HAVING and Aggregates: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Visits per day: WHERE drops the crawler first, `count(DISTINCT visitor)` counts people, and HAVING keeps days with two."
+  },
+  "contentDigest": "ea006b79a865e6234d632e0f9a12eb5c7acb0f53a2a8a0137f9a55449ab1e6f5"
+}

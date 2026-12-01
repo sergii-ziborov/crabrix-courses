@@ -1,0 +1,59 @@
+{
+  "challenge": {
+    "lessonID": "sqlite-window-functions",
+    "patternID": "sqlite-window-functions",
+    "projectName": "sqlite-window-functions-lab",
+    "source": "/// Every entry with the running balance of its account. Columns: id, account, day,\n/// cents, balance; ordered by account, day, id. Entries on the same day are added in\n/// id order, so each one gets its own balance.\npub fn running_balance_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n\n/// The largest expenses (cents < 0) per account, ranked like rank(): equal amounts\n/// share a position and the next position is skipped. Keep positions 1 and 2.\n/// Columns: account, id, cents, position; ordered by account, position, id.\npub fn top_expenses_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "verificationSource": "mod solution;\n\nfn quote(s: &str) -> String {\n    let mut out = String::from(\"\\\"\");\n    for c in s.chars() {\n        match c {\n            '\"' => out.push_str(\"\\\\\\\"\"),\n            '\\\\' => out.push_str(\"\\\\\\\\\"),\n            '\\n' => out.push_str(\"\\\\n\"),\n            '\\r' => out.push_str(\"\\\\r\"),\n            '\\t' => out.push_str(\"\\\\t\"),\n            c if c < ' ' => out.push_str(&format!(\"\\\\u{:04x}\", c as u32)),\n            c => out.push(c),\n        }\n    }\n    out.push('\"');\n    out\n}\n\n/// A bound parameter: JSON text (bound as TEXT) or a JSON integer (bound as INTEGER).\n#[allow(dead_code)]\n#[derive(Clone, Copy)]\nenum V<'a> {\n    T(&'a str),\n    I(i64),\n}\n\nfn db(sql: &str, params: &[V], read_only: bool) -> String {\n    let values: Vec<String> = params\n        .iter()\n        .map(|value| match value {\n            V::T(text) => quote(text),\n            V::I(number) => number.to_string(),\n        })\n        .collect();\n    let request = format!(\n        \"{{\\\"sql\\\":{},\\\"params\\\":[{}],\\\"readOnly\\\":{}}}\",\n        quote(sql),\n        values.join(\",\"),\n        read_only\n    );\n    #[cfg(target_arch = \"wasm32\")]\n    {\n        #[link(wasm_import_module = \"crabrix_sql\")]\n        unsafe extern \"C\" {\n            #[link_name = \"crabrix_sql_query\"]\n            fn crabrix_sql_query(p: *const u8, n: usize, out: *mut u8, cap: usize) -> i32;\n        }\n        let mut out = vec![0u8; 65536];\n        let size = unsafe {\n            crabrix_sql_query(request.as_ptr(), request.len(), out.as_mut_ptr(), out.len())\n        };\n        assert!(size >= 0 && (size as usize) <= out.len(), \"bounded SQL bridge failed\");\n        out.truncate(size as usize);\n        String::from_utf8(out).unwrap()\n    }\n    #[cfg(not(target_arch = \"wasm32\"))]\n    {\n        let runner = std::env::var(\"ROUTE_SQL_RUNNER\").expect(\"desktop SQL runner\");\n        let output = std::process::Command::new(\"python3\")\n            .arg(runner)\n            .arg(&request)\n            .output()\n            .unwrap();\n        assert!(output.status.success());\n        String::from_utf8(output.stdout).unwrap().trim().to_owned()\n    }\n}\n\nfn failed(result: &str) -> bool {\n    result.starts_with(\"{\\\"error\\\":\")\n}\n\nfn ok(sql: &str) {\n    let result = db(sql, &[], false);\n    assert!(!failed(&result), \"SQL operation failed: {result}\");\n}\n\nfn same(sql: &str, params: &[V], oracle: &str) {\n    let actual = db(sql, params, true);\n    assert!(!failed(&actual), \"the query failed: {actual}\");\n    let expected = db(oracle, &[], true);\n    assert!(!failed(&expected), \"the oracle failed: {expected}\");\n    assert_eq!(actual, expected, \"query result differs from the independent oracle\");\n}\n\n/// Running balances written as correlated subqueries: everything up to this entry in (day, id) order.\nconst BALANCE_ORACLE: &str = \"SELECT e.id AS id, e.account AS account, e.day AS day, e.cents AS cents, \\\n    (SELECT sum(p.cents) FROM entries p WHERE p.account = e.account AND (p.day < e.day OR (p.day = e.day AND p.id <= e.id))) AS balance \\\n    FROM entries e ORDER BY e.account, e.day, e.id\";\n\n/// rank(): one plus the number of strictly larger expenses in the same account.\nconst TOP_ORACLE: &str = \"SELECT account, id, cents, position FROM (\\\n    SELECT e.account AS account, e.id AS id, e.cents AS cents, \\\n    1 + (SELECT count(*) FROM entries p WHERE p.account = e.account AND p.cents < 0 AND p.cents < e.cents) AS position \\\n    FROM entries e WHERE e.cents < 0) WHERE position <= 2 ORDER BY account, position, id\";\n\nfn main() {\n    ok(\"CREATE TABLE entries(id INTEGER PRIMARY KEY, account TEXT NOT NULL, day TEXT NOT NULL, cents INTEGER NOT NULL); \\\n        INSERT INTO entries VALUES (1, 'cash', '2026-03-01', 10000), (2, 'cash', '2026-03-02', -2500), (3, 'card', '2026-03-01', -1200), \\\n          (4, 'cash', '2026-03-02', -800), (5, 'card', '2026-03-03', -1200), (6, 'cash', '2026-03-03', -2500), (7, 'card', '2026-03-03', -400), \\\n          (8, 'cash', '2026-03-01', -300), (9, 'savings', '2026-03-01', 50000), (10, 'savings', '2026-03-04', -3000), \\\n          (11, 'savings', '2026-03-05', -700), (12, 'savings', '2026-03-06', -700), (13, 'savings', '2026-03-07', -100), \\\n          (14, 'cash', '2026-02-28', 500);\");\n    let balance = solution::running_balance_sql();\n    let top = solution::top_expenses_sql();\n\n    // Entries on the same day get different balances: the id decides their order.\n    same(\n        balance,\n        &[],\n        \"WITH v(id, account, day, cents, balance) AS (VALUES (3, 'card', '2026-03-01', -1200, -1200), (5, 'card', '2026-03-03', -1200, -2400), \\\n           (7, 'card', '2026-03-03', -400, -2800), (14, 'cash', '2026-02-28', 500, 500), (1, 'cash', '2026-03-01', 10000, 10500), \\\n           (8, 'cash', '2026-03-01', -300, 10200), (2, 'cash', '2026-03-02', -2500, 7700), (4, 'cash', '2026-03-02', -800, 6900), \\\n           (6, 'cash', '2026-03-03', -2500, 4400), (9, 'savings', '2026-03-01', 50000, 50000), (10, 'savings', '2026-03-04', -3000, 47000), \\\n           (11, 'savings', '2026-03-05', -700, 46300), (12, 'savings', '2026-03-06', -700, 45600), (13, 'savings', '2026-03-07', -100, 45500)) \\\n         SELECT * FROM v\",\n    );\n    // Ties share a position and the next position is skipped, as rank() does.\n    same(\n        top,\n        &[],\n        \"WITH v(account, id, cents, position) AS (VALUES ('card', 3, -1200, 1), ('card', 5, -1200, 1), ('cash', 2, -2500, 1), ('cash', 6, -2500, 1), \\\n           ('savings', 10, -3000, 1), ('savings', 11, -700, 2), ('savings', 12, -700, 2)) SELECT * FROM v\",\n    );\n    same(balance, &[], BALANCE_ORACLE);\n    same(top, &[], TOP_ORACLE);\n\n    // A back-dated entry, a new account and more ties: compare with the subquery oracles again.\n    ok(\"INSERT INTO entries VALUES (15, 'card', '2026-02-27', -5000), (16, 'travel', '2026-03-02', -90), (17, 'travel', '2026-03-02', -90), \\\n          (18, 'travel', '2026-03-02', -90), (19, 'travel', '2026-03-01', 1000), (20, 'cash', '2026-03-01', -2500);\");\n    same(balance, &[], BALANCE_ORACLE);\n    same(top, &[], TOP_ORACLE);\n    println!(\"PASS sqlite-window-functions\");\n}\n",
+    "verificationCases": [
+      {
+        "kind": "visible",
+        "input": "running_balance_sql on 14 entries in three accounts",
+        "expectedAnswer": "each entry with its own balance; same-day entries added in id order"
+      },
+      {
+        "kind": "boundary",
+        "input": "two cash entries on 2026-03-01 (ids 1 and 8)",
+        "expectedAnswer": "balances 10500 and 10200, not 10200 twice"
+      },
+      {
+        "kind": "semantic",
+        "input": "top_expenses_sql: card -1200, -1200, -400",
+        "expectedAnswer": "both -1200 at position 1; -400 is position 3 and dropped"
+      },
+      {
+        "kind": "semantic",
+        "input": "savings -3000, -700, -700, -100",
+        "expectedAnswer": "-3000 at 1 and both -700 at 2"
+      },
+      {
+        "kind": "adversarial",
+        "input": "a back-dated entry, a new account with a three-way tie and another tie in cash",
+        "expectedAnswer": "equal to correlated-subquery oracles"
+      }
+    ],
+    "expectedOutput": "PASS sqlite-window-functions\n",
+    "requiredSourceFragments": [
+      "pub fn running_balance_sql",
+      "pub fn top_expenses_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ],
+    "executionProfile": "sqlite-v1"
+  },
+  "evidence": {
+    "kind": "algorithmChallenge",
+    "expectedOutput": {
+      "kind": "exact",
+      "value": "PASS sqlite-window-functions\n"
+    },
+    "requiredSourceFragments": [
+      "pub fn running_balance_sql",
+      "pub fn top_expenses_sql"
+    ],
+    "forbiddenSourceFragments": [
+      "todo!(\"implement the contract\")"
+    ]
+  }
+}
