@@ -1,0 +1,304 @@
+{
+  "baseline": "b7d748e",
+  "challengesScanned": 200,
+  "method": "For each challenge it reads the contract (the task comment on the starter's second line) and looks for phrases that promise a special answer or a special input. Each phrase is paired with a predicate over the private cases that would exercise it. A phrase with no matching case is a gap. The scan runs on the check files at BASELINE (before this pass) and in the working tree.",
+  "rules": [
+    {
+      "requirement": "returns -1,-1",
+      "contractPhrase": "-1,-1"
+    },
+    {
+      "requirement": "returns -1",
+      "contractPhrase": "(?:\\bor |\\b[Rr]eturn )-1\\b(?!,)|(?<![,\\d])-1 (?:if|when|for)\\b"
+    },
+    {
+      "requirement": "returns none",
+      "contractPhrase": "(?<!index )\\bor none\\b|\\bnone (?:when|for|if)\\b"
+    },
+    {
+      "requirement": "returns null",
+      "contractPhrase": "\\bor null\\b"
+    },
+    {
+      "requirement": "returns the empty string",
+      "contractPhrase": "empty string"
+    },
+    {
+      "requirement": "returns 0 when nothing qualifies",
+      "contractPhrase": "\\b(?:[Rr]eturn|or) 0 (?:when|if)\\b"
+    },
+    {
+      "requirement": "accepts an empty list",
+      "contractPhrase": "\\bempty (?:list|arrays?|input)\\b"
+    },
+    {
+      "requirement": "accepts n=0",
+      "contractPhrase": "\\bn=0\\b"
+    },
+    {
+      "requirement": "accepts an empty edge list",
+      "contractPhrase": "edges= with nothing|edges=none"
+    }
+  ],
+  "requirementsMatched": 40,
+  "gapsAtBaseline": [
+    {
+      "pattern": "bellman-ford",
+      "requirement": "returns -1",
+      "clause": "Return shortest distances from 0 in vertex order, or -1 for an unreachable vertex.",
+      "coveringCases": 0,
+      "resolution": "fixed by a private case in this pass"
+    },
+    {
+      "pattern": "dijkstra",
+      "requirement": "returns -1",
+      "clause": "Return shortest distances from node 0 in vertex order, or -1 for an unreachable node.",
+      "coveringCases": 0,
+      "resolution": "fixed by a private case in this pass"
+    },
+    {
+      "pattern": "jump-game-two",
+      "requirement": "returns -1",
+      "clause": "Return the minimum jumps to the final index, or -1 when it is unreachable.",
+      "coveringCases": 0,
+      "resolution": "fixed by a private case in this pass"
+    },
+    {
+      "pattern": "list-cycle",
+      "requirement": "accepts an empty list",
+      "clause": "An empty list has no cycle.",
+      "coveringCases": 0,
+      "resolution": "finding, not fixed"
+    },
+    {
+      "pattern": "n-queens",
+      "requirement": "accepts n=0",
+      "clause": "Count the empty placement once for n=0.",
+      "coveringCases": 0,
+      "resolution": "finding, not fixed"
+    },
+    {
+      "pattern": "permutations",
+      "requirement": "accepts an empty list",
+      "clause": "Given [...], return the number of permutations of the distinct items, counting one empty permutation for an empty list.",
+      "coveringCases": 0,
+      "resolution": "finding, not fixed"
+    },
+    {
+      "pattern": "randomized-set",
+      "requirement": "returns the empty string",
+      "clause": "Apply them to dense vector storage, then return the remaining values sorted ascending, or an empty string when nothing remains.",
+      "coveringCases": 0,
+      "resolution": "finding, not fixed"
+    },
+    {
+      "pattern": "reservoir-sampling",
+      "requirement": "returns none",
+      "clause": "Return the selected value, or none for empty arrays.",
+      "coveringCases": 0,
+      "resolution": "finding, not fixed"
+    },
+    {
+      "pattern": "reservoir-sampling",
+      "requirement": "accepts an empty list",
+      "clause": "Return the selected value, or none for empty arrays.",
+      "coveringCases": 0,
+      "resolution": "finding, not fixed"
+    }
+  ],
+  "gapsNow": 6,
+  "findings": [
+    {
+      "pattern": "list-cycle",
+      "requirement": "accepts an empty list",
+      "clause": "An empty list has no cycle.",
+      "coveringCases": 0,
+      "suggestedCase": "values=[] tail->none",
+      "oracleAnswer": "false",
+      "risk": "A solution that reads node 0 before checking for an empty list panics on it and still passes."
+    },
+    {
+      "pattern": "n-queens",
+      "requirement": "accepts n=0",
+      "clause": "Count the empty placement once for n=0.",
+      "coveringCases": 0,
+      "suggestedCase": "n=0",
+      "oracleAnswer": "1",
+      "risk": "A solution that returns 0 for n=0 (no queens placed) still passes."
+    },
+    {
+      "pattern": "permutations",
+      "requirement": "accepts an empty list",
+      "clause": "Given [...], return the number of permutations of the distinct items, counting one empty permutation for an empty list.",
+      "coveringCases": 0,
+      "suggestedCase": "[]",
+      "oracleAnswer": "1",
+      "risk": "A solution that returns 0, or an empty string, for the empty list still passes."
+    },
+    {
+      "pattern": "randomized-set",
+      "requirement": "returns the empty string",
+      "clause": "Apply them to dense vector storage, then return the remaining values sorted ascending, or an empty string when nothing remains.",
+      "coveringCases": 0,
+      "suggestedCase": "add4 remove4",
+      "oracleAnswer": "",
+      "risk": "A solution that prints something other than the empty string once every value is removed still passes."
+    },
+    {
+      "pattern": "reservoir-sampling",
+      "requirement": "returns none",
+      "clause": "Return the selected value, or none for empty arrays.",
+      "coveringCases": 0,
+      "suggestedCase": "values=[]; choices=[]",
+      "oracleAnswer": "none",
+      "risk": "A solution that panics or returns a value other than none for empty arrays still passes."
+    },
+    {
+      "pattern": "reservoir-sampling",
+      "requirement": "accepts an empty list",
+      "clause": "Return the selected value, or none for empty arrays.",
+      "coveringCases": 0,
+      "suggestedCase": "values=[]; choices=[]",
+      "oracleAnswer": "none",
+      "risk": "A solution that panics or returns a value other than none for empty arrays still passes."
+    }
+  ],
+  "covered": [
+    [
+      "a-star",
+      "returns -1"
+    ],
+    [
+      "bellman-ford",
+      "returns -1"
+    ],
+    [
+      "bidirectional-bfs",
+      "returns 0 when nothing qualifies"
+    ],
+    [
+      "binary-exact",
+      "returns -1"
+    ],
+    [
+      "binomial-coefficients",
+      "returns 0 when nothing qualifies"
+    ],
+    [
+      "circular-monotonic-stack",
+      "returns -1"
+    ],
+    [
+      "coin-change-min",
+      "returns -1"
+    ],
+    [
+      "combination-sum",
+      "returns the empty string"
+    ],
+    [
+      "combinations",
+      "returns the empty string"
+    ],
+    [
+      "complement-lookup",
+      "returns -1,-1"
+    ],
+    [
+      "connected-components",
+      "accepts an empty edge list"
+    ],
+    [
+      "copy-random-list",
+      "returns null"
+    ],
+    [
+      "dijkstra",
+      "returns -1"
+    ],
+    [
+      "equilibrium-index",
+      "returns -1"
+    ],
+    [
+      "exponential-search",
+      "returns -1"
+    ],
+    [
+      "first-last-position",
+      "returns -1,-1"
+    ],
+    [
+      "gas-station",
+      "returns -1"
+    ],
+    [
+      "graph-bfs",
+      "returns -1"
+    ],
+    [
+      "gray-code",
+      "accepts n=0"
+    ],
+    [
+      "index-map",
+      "returns -1"
+    ],
+    [
+      "jump-game-two",
+      "returns -1"
+    ],
+    [
+      "kmp",
+      "returns -1"
+    ],
+    [
+      "lazy-heap-deletion",
+      "returns none"
+    ],
+    [
+      "linear-scan",
+      "returns -1"
+    ],
+    [
+      "list-intersection",
+      "returns none"
+    ],
+    [
+      "minimum-cover-window",
+      "returns the empty string"
+    ],
+    [
+      "monotonic-increasing-stack",
+      "returns -1"
+    ],
+    [
+      "next-greater-stack",
+      "returns -1"
+    ],
+    [
+      "rabin-karp",
+      "returns the empty string"
+    ],
+    [
+      "rotated-search",
+      "returns -1"
+    ],
+    [
+      "sorted-two-sum",
+      "returns -1,-1"
+    ],
+    [
+      "string-frequency",
+      "returns none"
+    ],
+    [
+      "tabulation",
+      "accepts n=0"
+    ],
+    [
+      "variable-window",
+      "returns 0 when nothing qualifies"
+    ]
+  ]
+}
