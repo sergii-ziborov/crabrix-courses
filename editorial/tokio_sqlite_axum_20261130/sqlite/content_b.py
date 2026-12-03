@@ -299,6 +299,7 @@ LESSONS_B = [
         "transferChallenge": "The screen gains a filter `AND created_at >= ?3`. Predict the plan with your index, check it in the terminal, and explain why a range on the last index column still avoids the sort.",
         "connections": [
             {"direction": "previous", "title": "Read EXPLAIN QUERY PLAN", "concept": "SCAN, SEARCH, covering indexes and sorts"},
+            {"direction": "next", "title": "Page with a Cursor, Not OFFSET", "concept": "Keyset pagination with a unique tiebreaker"},
         ],
         "resources": [
             {"title": "The SQLite query optimizer overview", "url": "https://www.sqlite.org/optoverview.html"},

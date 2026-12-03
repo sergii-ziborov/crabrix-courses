@@ -1,0 +1,19 @@
+{
+  "evidence": {
+    "expectedOutput": {
+      "kind": "contains",
+      "value": "tokio-mutex-across-await: ok"
+    },
+    "kind": "compilerRun",
+    "requiredFiles": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "src/main.rs"
+    ],
+    "requiresSourceChange": true,
+    "harness": {
+      "source": "//! Crabrix check for `tokio-mutex-across-await` (cargo-harness-v1).\n//! Runs after the learner's `main` and calls the lab's own items.\nuse super::*;\nuse ::std::future::{Future, poll_fn};\nuse ::std::sync::Arc;\nuse ::std::task::Poll;\nuse ::tokio::runtime::Builder;\nuse ::tokio::sync::Mutex;\nuse ::tokio::task::{JoinSet, yield_now};\n\n/// Polls `future` once per scheduler turn; fails the check after `turns` turns.\nasync fn bounded<F: Future>(turns: u32, what: &str, future: F) -> F::Output {\n    let mut future = ::std::pin::pin!(future);\n    for _ in 0..turns {\n        if let Poll::Ready(output) = poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await {\n            return output;\n        }\n        yield_now().await;\n    }\n    ::std::panic!(\"crabrix check: {what} was still waiting after {turns} scheduler turns\")\n}\n\n/// One learner `deposit` per amount, all spawned at once on the check's own ledger.\n/// Returns (balance, history, recorded calls).\nasync fn deposits(amounts: &[u64]) -> (u64, Vec<u32>, u32) {\n    let ledger = Arc::new(Mutex::new(Ledger::default()));\n    let calls = Arc::new(Calls::default());\n    let mut set = JoinSet::new();\n    for (id, &amount) in (1..).zip(amounts) {\n        set.spawn(deposit(ledger.clone(), calls.clone(), id, amount));\n    }\n    while let Some(done) = bounded(1_000, \"the deposits\", set.join_next()).await {\n        if let Err(error) = done {\n            ::std::panic!(\"crabrix check: a deposit did not complete: {error}\");\n        }\n    }\n    let guard = bounded(\n        10,\n        \"the ledger lock after every deposit returned\",\n        ledger.lock(),\n    )\n    .await;\n    let recorded = *calls.deposits.lock().unwrap();\n    (guard.balance, guard.history.clone(), recorded)\n}\n\npub fn run() {\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        let (balance, history, recorded) = deposits(&[10; 5]).await;\n        ::std::assert_eq!(\n            balance, 50,\n            \"crabrix check: five concurrent deposits of 10 must give 50: hold the guard across the audit\"\n        );\n        ::std::assert_eq!(\n            history,\n            [1, 2, 3, 4, 5],\n            \"crabrix check: every deposit must be in the history, in arrival order\"\n        );\n        ::std::assert_eq!(\n            recorded, 5,\n            \"crabrix check: every deposit must record its call\"\n        );\n\n        let (balance, history, recorded) = deposits(&[5, 7, 11]).await;\n        ::std::assert!(\n            balance == 23 && history == [1, 2, 3] && recorded == 3,\n            \"crabrix check: deposits of 5, 7 and 11 must give 23, got {balance} with history {history:?}\"\n        );\n\n        let (balance, history, _) = deposits(&[4]).await;\n        ::std::assert!(\n            balance == 4 && history == [1],\n            \"crabrix check: a single deposit must apply once\"\n        );\n    });\n    println!(\"tokio-mutex-across-await: verified\");\n}\n",
+      "verdict": "tokio-mutex-across-await: verified"
+    }
+  }
+}

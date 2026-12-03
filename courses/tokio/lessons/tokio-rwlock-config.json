@@ -1,0 +1,79 @@
+{
+  "concept": "Read and write guards, updates nobody sees half of, and Tokio's fair, write-preferring queue",
+  "depth": {
+    "connections": [
+      {
+        "concept": "Lost updates at await points, a tokio::sync::Mutex guard across .await, and std::sync::Mutex for short sections",
+        "direction": "previous",
+        "title": "Which Mutex? Holding a Lock Across .await"
+      },
+      {
+        "concept": "notify_one permits, notify_waiters, check-then-wait loops and a closed flag",
+        "direction": "next",
+        "title": "Wake a Worker with Notify, Without Losing the Signal"
+      }
+    ],
+    "correction": "Tokio's `RwLock` is fair: once a writer is waiting, later readers queue behind it, so a long read guard delays everyone who arrives after the writer.",
+    "misconception": "An `RwLock` always lets a new reader in while other readers hold it.",
+    "traceSteps": [
+      {
+        "detail": "Two requests take read guards and hold them for eight turns; the reader gauge reaches 2.",
+        "title": "Shared reads"
+      },
+      {
+        "detail": "`apply_update` asks for the write lock and must wait until both read guards are dropped.",
+        "title": "Writer waits"
+      },
+      {
+        "detail": "A third request arrives and is queued behind the writer instead of joining the readers.",
+        "title": "Late reader queues"
+      },
+      {
+        "detail": "The writer sets version 2 and limit 200 together, and the late reader sees exactly that.",
+        "title": "One change"
+      }
+    ],
+    "transferChallenge": "Replace the `RwLock<Config>` with a `watch` channel and let each request take `borrow().clone()` when it starts. Which assertions change meaning, and what does a request see while an update is in progress?"
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-rwlock-config",
+  "illustration": {
+    "alt": "Diagram for Many Readers, One Writer: RwLock: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "While a request holds a read guard, another reader is allowed and a writer must wait; the push lands as one change after the request.",
+    "path": "media/tokio-rwlock-config.png"
+  },
+  "minutes": 20,
+  "order": 1,
+  "parentID": "tokio-shared-state",
+  "title": "Many Readers, One Writer: RwLock",
+  "writing": {
+    "answers": [
+      "The third reader joins the first two at once",
+      "The writer's request is cancelled",
+      "Both the writer and the third reader proceed together",
+      "The third reader waits behind the writer, because requests are served in arrival order"
+    ],
+    "correctAnswer": 3,
+    "exampleCaption": "While a request holds a read guard, another reader is allowed and a writer must wait; the push lands as one change after the request.",
+    "exampleCode": "use std::sync::Arc;\nuse tokio::runtime::Builder;\nuse tokio::sync::RwLock;\nuse tokio::task::yield_now;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let routes = Arc::new(RwLock::new(vec![\"/a\"]));\n        let reader = routes.clone();\n        let request = tokio::spawn(async move {\n            let table = reader.read().await;\n            for _ in 0..3 {\n                yield_now().await; // serve a request with this table\n            }\n            table.len()\n        });\n        yield_now().await; // the request now holds its read guard\n        let shared = routes.try_read().is_ok(); // readers share\n        let blocked = routes.try_write().is_err(); // a writer must wait\n        routes.write().await.push(\"/b\"); // waits for the request\n        println!(\"request saw {} route(s)\", request.await.unwrap());\n        println!(\"second reader allowed: {shared}, writer blocked: {blocked}\");\n        println!(\"now {:?}\", routes.read().await);\n    });\n}\n",
+    "explanation": "`tokio::sync::RwLock<T>` gives out any number of read guards at once, or one write guard alone. It suits data that is read often and changed rarely: configuration, routing tables, feature flags, a cache refreshed now and then. `read().await` returns a guard that derefs to `&T`, `write().await` one that derefs to `&mut T`; both may be held across `.await`. `try_read` and `try_write` never wait, and `read_owned` and `write_owned` on an `Arc<RwLock<T>>` return guards that can move into a task.\n\nAn invariant that spans fields must change in one write section. In the lab a config is valid only when `limit` equals `version` times 100. A writer that sets `version`, drops its guard, awaits the validation and then takes the lock again to set `limit` opens a gap: a reader that gets the lock in between sees version 2 with limit 100, and has no way to notice. Either hold the write guard across the validation, or validate first without any lock and then take the write guard only to assign both fields. The second keeps the write section short; both are correct.\n\nTokio's `RwLock` is fair, which its documentation also calls write-preferring: lock requests are served first in, first out, and a read lock is not given out while a write request queued before it is still waiting. That prevents a steady stream of readers from starving a writer. The standard library's `RwLock` leaves the policy to the operating system. The consequence is easy to miss: a long-held read guard delays not only the writer but every reader that arrives after the writer.\n\nAn `RwLock` is not always the best tool. When reads are short, a `Mutex` is often just as fast and simpler, because an `RwLock` does more bookkeeping. When readers only need a snapshot of the latest value, a `watch` channel, or an `Arc<Config>` swapped under a brief lock, lets each reader keep its snapshot without holding any lock. The lab holds read guards for a whole request on purpose: that guarantees one consistent config per request, at the price of delaying updates.\n\nThe lab runs two long requests (eight turns each) holding read guards. The operator's update to version 2 arrives one turn later and must wait; a late request arrives four turns after that, while the writer is still waiting. Implement `apply_update`. The assertions require that no reader ever sees a half-applied config, that the two early readers overlapped (peak 2), that they saw version 1, and that the late reader saw version 2.\n\nTerminal practice: `cargo run` prints what each reader saw; `cargo test update` runs the test that an update is complete when it returns. Change `read()` to `write()` in `handle_request`, run, and see which assertion fails; restore it.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-rwlock-config: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "Tokio's `RwLock` is fair: a read lock is not handed out while an earlier write request is waiting, so readers cannot starve a writer.",
+    "practiceCode": "// The operator updates two related fields.\nconfig.write().await.version = 2;\nlet limit = validate(2).await;\nconfig.write().await.limit = limit;\n// What can a reader see between\n// the two writes?",
+    "question": "Two tasks hold read guards, a writer waits in `write().await`, and a third task calls `read().await`. What happens with Tokio's `RwLock`?",
+    "recall": [
+      {
+        "answer": "When the writer splits the update into two write sections with an `.await` between them, a reader can take the lock in the gap and see new and old fields together. Do the whole update under one write guard.",
+        "question": "How can an `RwLock` update show readers half a change, even though every access takes a guard?"
+      },
+      {
+        "answer": "When reads are short, a `Mutex` is usually as fast and simpler. When readers only need the latest snapshot, a `watch` channel or an `Arc` swapped under a brief lock lets them keep it without holding any lock.",
+        "question": "When is an `RwLock` a poor choice compared with a `Mutex` or a `watch` channel?"
+      }
+    ],
+    "rule": "Make every update one write section: readers then see the old value or the new one, never a mix of both.",
+    "success": "Run prints that both early readers saw version 1, the late reader saw version 2 with limit 200, peak readers 2, and `tokio-rwlock-config: ok`; both tests pass.",
+    "summary": "Readers can share an `RwLock`; a writer holds it alone. Make each update one write section, and expect late readers to queue behind a waiting writer.",
+    "task": "Implement `apply_update` so that readers never see `version` and `limit` from different updates. Run until it prints `tokio-rwlock-config: ok`, then run `cargo test`."
+  },
+  "contentDigest": "69dec1c1e242c7bf5e75313608b87ca9ae585c09abc83ada5477ef621ce11255"
+}

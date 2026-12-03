@@ -1,0 +1,79 @@
+{
+  "concept": "get_or_try_init, one initializer at a time, failures that are not cached, and the stampede it prevents",
+  "depth": {
+    "connections": [
+      {
+        "concept": "notify_one permits, notify_waiters, check-then-wait loops and a closed flag",
+        "direction": "previous",
+        "title": "Wake a Worker with Notify, Without Losing the Signal"
+      },
+      {
+        "concept": "One sender, many receivers, a shared ring buffer, Lagged(n), and late subscribers",
+        "direction": "next",
+        "title": "Fan-out with broadcast and Lagging Receivers"
+      }
+    ],
+    "correction": "Between the check and the `set`, other tasks run and make the same check. Only `get_or_init` and `get_or_try_init` let one attempt run while the rest wait.",
+    "misconception": "Checking `cell.get()` before connecting is enough to create a shared resource only once.",
+    "traceSteps": [
+      {
+        "detail": "Request 0 finds the cell empty and runs `connect`; requests 1 to 4 wait for that attempt.",
+        "title": "First caller"
+      },
+      {
+        "detail": "Attempt 1 fails after three turns; request 0 receives `Err(Refused)` and nothing is stored.",
+        "title": "Refused"
+      },
+      {
+        "detail": "Request 1 runs the initializer again; attempt 2 returns generation 2 and the cell keeps it.",
+        "title": "Retry"
+      },
+      {
+        "detail": "Requests 2 to 4 read the stored client: two attempts for five callers.",
+        "title": "Shared"
+      }
+    ],
+    "transferChallenge": "A stored client can break later. Design a replacement: which requests keep the old client, which wait for the new one, and how you prevent five requests from replacing it at the same time. Name the primitive from this unit that you would combine with `OnceCell`."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-once-cell-init",
+  "illustration": {
+    "alt": "Diagram for Initialize Once for Many Callers: OnceCell: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Four tasks ask for the settings at once; one runs the slow load while the others wait, and all four read the same value.",
+    "path": "media/tokio-once-cell-init.png"
+  },
+  "minutes": 18,
+  "order": 3,
+  "parentID": "tokio-shared-state",
+  "title": "Initialize Once for Many Callers: OnceCell",
+  "writing": {
+    "answers": [
+      "One: `set` makes the other tasks wait",
+      "Five: each task sees an empty cell before any connection finishes, and `set` keeps only the first",
+      "None: `set` fails on a current-thread runtime",
+      "One per thread, so one on the device"
+    ],
+    "correctAnswer": 1,
+    "exampleCaption": "Four tasks ask for the settings at once; one runs the slow load while the others wait, and all four read the same value.",
+    "exampleCode": "use std::sync::Arc;\nuse std::sync::atomic::{AtomicU32, Ordering};\nuse tokio::runtime::Builder;\nuse tokio::sync::OnceCell;\nuse tokio::task::{JoinSet, yield_now};\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let settings: Arc<OnceCell<String>> = Arc::new(OnceCell::new());\n        let loads = Arc::new(AtomicU32::new(0));\n        let mut set = JoinSet::new();\n        for _ in 0..4 {\n            let (settings, loads) = (settings.clone(), loads.clone());\n            set.spawn(async move {\n                let value = settings\n                    .get_or_init(|| async {\n                        loads.fetch_add(1, Ordering::SeqCst);\n                        yield_now().await; // slow: read a file, connect\n                        \"settings v1\".to_string()\n                    })\n                    .await;\n                value.len()\n            });\n        }\n        while let Some(done) = set.join_next().await {\n            assert_eq!(done.unwrap(), 11);\n        }\n        println!(\"4 callers, {} load(s)\", loads.load(Ordering::SeqCst));\n    });\n}\n",
+    "explanation": "Services create some things on first use: a database pool, an HTTP client with loaded certificates, a parsed settings file. When the first requests arrive together, each one sees \"not created yet\" and starts creating it: a stampede. You open five connections and throw four away, and if the dependency is failing, it receives five attempts at once instead of one.\n\n`tokio::sync::OnceCell<T>` is a cell that is set at most once, by an async initializer. `get_or_init(|| async { ... }).await` returns `&T`: at once if the cell is set; otherwise the first caller runs the initializer while later callers wait for it, and all of them receive the same value. `get_or_try_init` takes an initializer that returns `Result<T, E>`. On `Ok` the value is stored for everybody. On `Err` the error goes to the caller whose attempt failed, nothing is stored, and one of the waiting callers starts another attempt. `get()` reads without waiting, `set()` stores a value if the cell is empty, and `initialized()` tells you whether it is set.\n\nCancellation is handled the same way. Tokio documents that if the initializer returns an error, is cancelled or panics, the attempt is abandoned and a waiting caller starts a new one. So a request that is dropped while it is connecting does not leave the cell half-initialized or the other requests waiting forever.\n\nCompare the alternatives. `std::sync::OnceLock` and `LazyLock` do the same for synchronous initialization and block other threads while one initializes, so they cannot await a connection. Check-then-set (`if cell.get().is_none() { connect, then set }`) is the stampede: the cell ends up correct, but every concurrent caller connected. A `Mutex<Option<T>>` held across the initialization also works, but every later read still takes the lock; reading an initialized `OnceCell` takes none.\n\nIn the lab five request tasks need the client at once. The connector takes three turns per attempt and refuses the first one. Implement `client`. A correct solution makes exactly two attempts: request 0 receives `Err(Refused)` because it ran the failed attempt, and requests 1 to 4 share the client from attempt 2. A check-then-set version makes five attempts and hands out four different clients.\n\nTerminal practice: `cargo run` prints every request's result and the number of attempts; `cargo test not_cached` runs the test with two callers and one refused attempt. `grep -n \"get_or\" src/main.rs` shows where initialization happens.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-once-cell-init: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "`get` and `set` are two separate steps with an await between them. `get_or_init` and `get_or_try_init` make the other callers wait for the running attempt instead of starting their own.",
+    "practiceCode": "async fn client(cell: &OnceCell<Client>) -> Client {\n    if let Some(client) = cell.get() {\n        return client.clone();\n    }\n    let client = connect().await;\n    let _ = cell.set(client.clone());\n    client\n}",
+    "question": "Five tasks call the practice `client` at the same time while the cell is empty. How many connections are opened?",
+    "recall": [
+      {
+        "answer": "The `Err` goes to the caller whose attempt failed and is not stored. The cell stays empty, and one of the waiting callers runs the initializer again; once an attempt succeeds, every later caller gets that value.",
+        "question": "With `get_or_try_init`, what happens to an `Err` from the initializer, and to the callers waiting behind it?"
+      },
+      {
+        "answer": "`OnceLock` initializes synchronously and blocks other threads until the closure returns, so its initializer cannot await a connection. Tokio's `OnceCell` waits asynchronously, and its initializer is an async block.",
+        "question": "Why not use `std::sync::OnceLock` to create a Tokio client lazily?"
+      }
+    ],
+    "rule": "Initialize shared state with `OnceCell::get_or_try_init`: one attempt runs at a time, `Ok` is kept for everyone, and `Err` is never cached.",
+    "success": "Run prints `Err(Refused)` for request 0, generation 2 for the other four, `connect attempts: 2` and `tokio-once-cell-init: ok attempts=2`; all three tests pass.",
+    "summary": "When many tasks need something expensive that does not exist yet, let exactly one create it while the others wait. A failure goes to its caller, and the next caller tries again.",
+    "task": "Implement `client` with `OnceCell::get_or_try_init` so that concurrent callers wait for one attempt, a failed attempt reaches its caller and is not stored, and the next caller retries. Run until it prints `tokio-once-cell-init: ok`, then run `cargo test`."
+  },
+  "contentDigest": "7fd0771bc810611f73aff9ccd8b545a6c01846c5c20e142de8f5bde88a12f44b"
+}

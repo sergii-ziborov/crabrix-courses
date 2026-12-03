@@ -95,14 +95,18 @@ PATHS = [
             + picks("concurrency", "concurrency", "shared-state", "send-sync", "futures", "async-runtime"))),
     ("rust-backend", "Rust Backend Development", "Developers building CLIs, HTTP services and data pipelines",
      "Errors with context, validated data, a CLI contract, HTTP routing and JSON, SQL with transactions, "
-     "diagnostics and a repeatable release, then async task ownership and backpressure.",
+     "diagnostics and a repeatable release, then async task ownership and backpressure. Then the three backend "
+     "courses: Tokio in practice, SQLite for your app and Axum routers, state and extractors.",
      unique(picks("projects", "errors", "error-context", "validated-records", "serde-roundtrip-validation")
             + unit_lessons("projects", "route-cli", "route-http", "route-sql", "route-diagnostics", "route-delivery")
-            + unit_lessons("concurrency", "async-operations"))),
+            + unit_lessons("concurrency", "async-operations")
+            + unit_lessons("tokio") + unit_lessons("sqlite") + unit_lessons("axum"))),
     ("async-rust", "Async Rust", "Developers who need futures, runtimes and cancellation",
      "Futures and runtimes, join and select, pinning, cancellation safety, blocking, task ownership, "
-     "backpressure and graceful shutdown, with interview questions to check understanding.",
-     unique(unit_lessons("concurrency", "async", "async-reliability", "async-operations") + async_interview)),
+     "backpressure and graceful shutdown, then Tokio in practice: bounded queues, shared state, worker pools "
+     "and stuck-task debugging, with interview questions to check understanding.",
+     unique(unit_lessons("concurrency", "async", "async-reliability", "async-operations") + unit_lessons("tokio")
+            + async_interview)),
     ("systems-programming", "Systems Programming", "Developers working close to memory, FFI and WebAssembly",
      "Macros, unsafe Rust and its invariants, FFI, layout, performance measurement and WebAssembly, "
      "with interior mutability and atomics.",

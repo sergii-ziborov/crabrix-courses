@@ -1,0 +1,7 @@
+# JSON Columns: ->>, json_each and an Index
+
+In `solution.rs`, implement three functions for `orders (id INTEGER PRIMARY KEY, placed_at TEXT NOT NULL, doc TEXT NOT NULL CHECK (json_valid(doc)))`, where `doc` looks like `{"customer": {"email": "ada@example.com"}, "items": [{"sku": "A1", "qty": 2, "price_cents": 450}]}`. `sku_totals_sql` returns one row per SKU over the items of every order: `sku`, `qty` (the sum of `qty`, where an item without `qty` or with `qty` null counts as 1) and `revenue_cents` (the sum of that quantity times `price_cents`), ordered by `sku`. `orders_with_sku_sql` returns the `id` of every order with at least one item whose `sku` equals `?1` exactly, ordered by `id`. `email_index_sql` returns one `CREATE INDEX` statement after which `SELECT id FROM orders WHERE doc ->> '$.customer.email' = ?1 ORDER BY id` searches an index instead of scanning; it must be the only index on `orders`.
+
+Success: The private caller compares your totals and SKU lookups with literal results before and after adding orders, including an item without `qty`, a `null` qty, SKUs that contain other SKUs, `%` and an apostrophe, and checks that the email lookup searches your index and returns the same ids as an unindexed query.
+
+The private caller runs against a fresh SQLite database created for each graded run (execution profile sqlite-v1); it is never your project's database. Run the lab from the lesson; the verification caller is supplied by the installed course and is not part of this project.

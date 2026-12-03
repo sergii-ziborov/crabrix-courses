@@ -1,0 +1,80 @@
+{
+  "concept": "Transient and fatal failures, an attempt cap per call, a shared retry budget, and back-off counted in turns",
+  "depth": {
+    "connections": [
+      {
+        "concept": "One job queue shared through a Mutex, cloned result senders, a JoinSet of workers, and the sender that ends collection",
+        "direction": "previous",
+        "title": "A Worker Pool: Fan-out and Fan-in"
+      },
+      {
+        "concept": "An actor task, a reply channel per request, and the three ways a call can fail",
+        "direction": "next",
+        "title": "Request and Response with oneshot"
+      }
+    ],
+    "correction": "During an outage, retries multiply the load on the failing dependency. Cap attempts per call, share a retry budget, and back off between attempts.",
+    "misconception": "More retries always make a client more reliable.",
+    "traceSteps": [
+      {
+        "detail": "Call 2 meets `Fatal` and returns at once: one attempt, no token spent.",
+        "title": "Classify"
+      },
+      {
+        "detail": "Call 3 fails three times and gives up with `GaveUp { attempts: 3 }`, spending two tokens.",
+        "title": "Cap"
+      },
+      {
+        "detail": "After call 4's retry no token is left, so call 5 gives up after its first failure.",
+        "title": "Budget empty"
+      },
+      {
+        "detail": "Six concurrent callers fail; only three retries exist in total: 9 attempts instead of 18.",
+        "title": "Outage"
+      }
+    ],
+    "transferChallenge": "Refill the budget: return one token for every five successful calls, never above the starting size. Rework the mixed scenario on paper and say which results change."
+  },
+  "exerciseKind": "runnable",
+  "id": "tokio-retry-budget",
+  "illustration": {
+    "alt": "Diagram for Retries with an Attempt Budget: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "Every attempt fails; the first call spends both retry tokens, so the next two give up after one attempt: 5 attempts instead of 9.",
+    "path": "media/tokio-retry-budget.png"
+  },
+  "minutes": 22,
+  "order": 2,
+  "parentID": "tokio-patterns",
+  "title": "Retries with an Attempt Budget",
+  "writing": {
+    "answers": [
+      "1,000",
+      "3,000: every call uses all of its attempts, tripling the load on a failing service",
+      "3",
+      "It depends on the back-off delay"
+    ],
+    "correctAnswer": 1,
+    "exampleCaption": "Every attempt fails; the first call spends both retry tokens, so the next two give up after one attempt: 5 attempts instead of 9.",
+    "exampleCode": "use tokio::runtime::Builder;\nuse tokio::sync::Semaphore;\nuse tokio::task::yield_now;\n\nfn main() {\n    let rt = Builder::new_current_thread().build().unwrap();\n    rt.block_on(async {\n        let budget = Semaphore::new(2); // two retries shared by all calls\n        let mut attempts = 0;\n        for call in 1..=3 {\n            let mut tries = 0;\n            loop {\n                tries += 1;\n                attempts += 1;\n                yield_now().await; // the attempt fails: the dependency is down\n                if tries == 3 {\n                    break; // the cap per call\n                }\n                let Ok(token) = budget.try_acquire() else { break };\n                token.forget(); // spent, never returned\n            }\n            println!(\"call {call}: {tries} attempt(s)\");\n        }\n        let left = budget.available_permits();\n        println!(\"{attempts} attempts in total, {left} retries left\");\n    });\n}\n",
+    "explanation": "Retries hide short failures (a dropped connection, a busy server), but every retry is extra load on a dependency that may already be struggling. Three rules come first. Classify failures: retry transient ones such as timeouts, connection resets or \"overloaded\", and never retry fatal ones such as invalid input, not found, permission denied or a bug, which fail the same way every time. Cap the attempts of each call. And retry only idempotent operations: repeating a payment whose outcome you do not know can charge twice.\n\nA cap per call does not bound the total. During an outage every caller uses all of its attempts, so with three attempts per call the dependency receives three times its normal traffic exactly when it can least cope. A retry budget caps retries across all calls. In the lab it is a `Semaphore` whose permits are retry tokens: `try_acquire()` takes one without waiting, and `forget()` spends it so it never returns. With no token left, a call gives up after its current attempt. Production clients use the same idea with a budget that successful calls refill; gRPC's retry throttling is one example.\n\nBack off between attempts. Retrying at once hits the same overloaded server again, so wait before each retry, doubling the delay, and add random jitter so that many callers do not retry in lockstep. On a desktop that is `tokio::time::sleep` with a growing duration, plus `tokio::time::timeout` around the whole call as an overall deadline. The device profile has no timers, so the lab counts back-off in scheduler turns (1, 2, 4); the structure is identical and only the unit differs.\n\nWhere the pieces live: in an Axum service that calls another service, the attempt cap and the back-off belong to the client wrapper, and the budget is shared by every handler task, for example as an `Arc<Semaphore>` in the application state. Return an error that says what happened, like the lab's `GaveUp { attempts }`, so the handler can answer 503 and the logs show how hard the client tried.\n\nImplement `call_with_retry`. The first scenario makes six calls in a row against a scripted service with a budget of four retries and expects `[Ok(1), Fatal, GaveUp { attempts: 3 }, Ok(4), GaveUp { attempts: 1 }, Ok(6)]` with 10 attempts in total. The second scenario is an outage: six concurrent callers, every attempt fails, and a budget of three; it expects 9 attempts instead of the 18 that three attempts per call would allow.\n\nTerminal practice: `cargo test fatal` runs the test that a fatal failure is never retried and spends no budget; `cargo test budget` checks that an empty budget means one attempt per call. `grep -n \"forget\" src/main.rs` shows where a retry token is spent.\n\nLocal Cargo profile: open the supplied project in Crabrix. Explicitly prepare its pinned Cargo packages once on each device; after that Run, Debug and the terminal's `cargo test` compile and execute on the device without a backend. The project includes Cargo.lock. Tokio 1.54.1 is built with default-features=false and only rt/sync. The current-thread builder needs no runtime attribute macro. This profile supplies cooperative concurrency, not native threads, timers, sockets, OS signals or CPU parallelism, and a panic aborts the whole program. The lesson completes when Run prints `tokio-retry-budget: ok`; the starter stops at a `todo!()` or a deliberate bug, so it cannot pass unchanged.",
+    "feedback": "A cap per call bounds each call, not the total. Back-off spreads the attempts over time but does not reduce them; a shared budget does.",
+    "practiceCode": "for attempt in 1..=5 {\n    match payments.charge(&card, amount).await {\n        Ok(receipt) => return Ok(receipt),\n        Err(_) => continue, // try again\n    }\n}",
+    "question": "A dependency is down. 1,000 requests arrive and each call allows 3 attempts. Without a retry budget, how many attempts reach the dependency?",
+    "recall": [
+      {
+        "answer": "Retry transient failures that may succeed next time: timeouts, connection resets, overload. Never retry fatal ones (invalid input, not found, permission denied), and never blindly repeat an operation that is not idempotent, such as a payment whose outcome is unknown.",
+        "question": "Which failures should a client retry, and which never?"
+      },
+      {
+        "answer": "`try_acquire()` returns a permit at once or an error when none is left; `forget()` consumes the permit so it never returns to the semaphore.",
+        "code": "let Ok(token) = budget.try_acquire() else {\n    return Err(CallError::GaveUp { attempts });\n};\ntoken.forget();",
+        "question": "How does the lab spend one retry from a shared budget without waiting?"
+      }
+    ],
+    "rule": "Retry only transient failures, at most N attempts per call, and only while a shared budget still has a permit.",
+    "success": "Run prints the six expected results with 10 attempts, `outage: 6 callers made 9 attempts` and `tokio-retry-budget: ok attempts=10 outage=9`; all three tests pass.",
+    "summary": "Retry only what can succeed next time, cap the attempts of each call, and cap retries across all calls, so an outage does not turn into a retry storm.",
+    "task": "Implement `call_with_retry`: return values at once, return `Fatal` without retrying, give up after `MAX_ATTEMPTS` attempts or when the budget has no permit, and otherwise spend a permit, back off and retry. Run until it prints `tokio-retry-budget: ok`, then run `cargo test`."
+  },
+  "contentDigest": "2ce79afaa1733845f7fbe4b86af93aed48c0fd298a7544b5ebad0f447f427a0b"
+}

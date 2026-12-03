@@ -4,9 +4,12 @@
 Re-running keeps existing illustrations and digests; afterwards run
 tools/complete_lesson_illustrations.py and tools/recompute_digests.py axum.
 Needs `cargo` (offline, with the pinned crates cached) to normalise Cargo.lock.
+Since 1.2.0 every Cargo lab's check carries an app-private harness
+(cargo-harness-v1) from cargo_harness/<id>.rs; see SPEC.md.
 """
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +22,9 @@ sys.path.insert(0, str(HERE))
 from content import LESSONS, TERMS, UNITS  # noqa: E402
 
 REVISION = "tokio_sqlite_axum_20261130"
+CONTENT_VERSION = "1.2.0"  # 1.0.0: 11 lessons; 1.1.0: 21 lessons in six units; 1.2.0: harnesses
+MINIMUM_APP_VERSION = "1.2.3"  # first app with cargo-harness-v1
+CAPABILITIES = ["workflow-terminal-v1", "cargo-harness-v1"]
 CARGO_FILES = ["Cargo.toml", "Cargo.lock", "src/main.rs"]
 STD_LAB = "axum-route-matching"
 ROUTES = ('[("GET", "/tasks"), ("POST", "/tasks"), ("GET", "/tasks/{id}"), ("DELETE", "/tasks/{id}"), '
@@ -59,6 +65,36 @@ def src(folder: str, lid: str) -> str:
 
 def success_line(lid: str) -> str:
     return f"{lid}: all checks passed"
+
+
+def verdict(lid: str) -> str:
+    return f"{lid}: verified"
+
+
+def macros_called(source: str) -> list[str]:
+    """Macro names invoked without a `::path` prefix, outside strings and comments."""
+    code = re.sub(r'(?<!\w)r(#*)".*?"\1', '""', source, flags=re.S)
+    code = re.sub(r'"(?:\\.|[^"\\])*"', '""', code)
+    code = re.sub(r"//[^\n]*", "", code)
+    return re.findall(r"(?<![:\w])([A-Za-z_]\w*)!(?!=)", code)
+
+
+def cargo_harness(lid: str) -> dict:
+    """The app-private check of a Cargo lab (docs/lesson-cargo-harness.md in
+    the app repository): a child module with `use super::*;` and `pub fn run()`
+    that prints its verdict exactly once, as its last output."""
+    source = src("cargo_harness", lid)
+    line = verdict(lid)
+    literal = f'println!("{line}");'
+    assert not any(c in line for c in '\n"\\{}'), line
+    assert source.count(literal) == 1, (lid, "verdict must be printed exactly once")
+    assert source.startswith("//!") and "\nuse super::*;\n" in source and "\npub fn run() {\n" in source, lid
+    # A learner's macro_rules! must not be able to replace a harness macro:
+    # every macro is a `::std::` path except the verdict, as the app requires.
+    assert macros_called(source) == ["println"], (lid, macros_called(source))
+    after = source[source.index(literal) + len(literal):]
+    assert "print!" not in after and "println!" not in after, (lid, "verdict must be the last output")
+    return {"source": source, "verdict": line}
 
 
 def std_harness() -> tuple[str, list[dict]]:
@@ -134,9 +170,9 @@ def main() -> None:
     by_unit = {u["id"]: [l for l in LESSONS if l["unit"] == u["id"]] for u in UNITS}
     assert sum(map(len, by_unit.values())) == len(LESSONS)
 
-    harness, cases = std_harness()
+    std_check, cases = std_harness()
     (HERE / "harness").mkdir(exist_ok=True)
-    (HERE / "harness" / f"{STD_LAB}.rs").write_text(harness)
+    (HERE / "harness" / f"{STD_LAB}.rs").write_text(std_check)
     contracts = {"std": [], "cargo": []}
 
     for position, item in enumerate(LESSONS):
@@ -195,14 +231,17 @@ def main() -> None:
             (project / "src" / "main.rs").write_text(practice)
             save(project / "project.json", {"name": f"{lid}-lab", "entryFile": "src/main.rs"})
             cargo_lock(lid, project)
+            harness = cargo_harness(lid)
             save(COURSE / "checks" / f"{lid}.json", {"evidence": {
                 "kind": "compilerRun",
                 "expectedOutput": {"kind": "contains", "value": success_line(lid)},
-                "requiresSourceChange": True, "requiredFiles": CARGO_FILES}})
+                "requiresSourceChange": True, "requiredFiles": CARGO_FILES,
+                "harness": harness}})
             contracts["cargo"].append({
-                "id": lid, "successLine": success_line(lid),
+                "id": lid, "successLine": success_line(lid), "verdict": harness["verdict"],
                 "starterSHA256": sha(practice), "referenceSHA256": sha(src("solutions", lid)),
-                "wrongSHA256": sha(src("wrong", lid)), "exampleSHA256": sha(example)})
+                "wrongSHA256": sha(src("wrong", lid)), "exampleSHA256": sha(example),
+                "harnessSHA256": sha(harness["source"])})
         elif kind == "std":
             starter = practice
             reference = src("solutions", lid)
@@ -210,7 +249,7 @@ def main() -> None:
             output = f"PASS {lid}\n"
             challenge = {
                 "lessonID": lid, "patternID": lid, "projectName": f"{lid}-lab",
-                "source": starter, "verificationSource": harness, "verificationCases": cases,
+                "source": starter, "verificationSource": std_check, "verificationCases": cases,
                 "expectedOutput": output, "requiredSourceFragments": ["pub fn resolve"],
                 "forbiddenSourceFragments": ['todo!("implement the contract")'],
                 "executionProfile": "std-v1"}
@@ -229,7 +268,7 @@ def main() -> None:
                 "cross-checked against a real Axum 0.8.9 Router on desktop.\n")
             contracts["std"].append({
                 "id": lid, "profile": "std-v1", "reference": reference, "starter": starter,
-                "mutant": mutant, "harness": harness, "reading": example,
+                "mutant": mutant, "harness": std_check, "reading": example,
                 "expectedOutput": output})
         else:
             save(COURSE / "checks" / f"{lid}.json",
@@ -247,14 +286,14 @@ def main() -> None:
         "title": "Axum: Routers, State and Extractors",
         "subtitle": "Build and test HTTP services in memory on iPhone, then serve them on desktop",
         "systemImage": "point.3.connected.trianglepath.dotted", "theme": "projects",
-        "contentVersion": "1.0.0", "minimumAppVersion": "1.1.8",
-        "requiredCapabilities": ["workflow-terminal-v1"],
+        "contentVersion": CONTENT_VERSION, "minimumAppVersion": MINIMUM_APP_VERSION,
+        "requiredCapabilities": CAPABILITIES,
         "unitIDs": [u["id"] for u in UNITS]}
     if course_path.exists() and "contentDigest" in load(course_path):
         course["contentDigest"] = load(course_path)["contentDigest"]
     save(course_path, course)
     save(COURSE / "provenance.json", {
-        "contentVersion": "1.0.0", "courseID": "axum", "editorialRevision": REVISION,
+        "contentVersion": CONTENT_VERSION, "courseID": "axum", "editorialRevision": REVISION,
         "sourceURL": "https://github.com/sergii-ziborov/crabrix-courses"})
     save(COURSE / "terms.json", [
         {"id": tid, "order": 400 + index, "topic": topic, "term": term, "description": text}

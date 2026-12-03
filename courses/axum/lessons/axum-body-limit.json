@@ -1,0 +1,88 @@
+{
+  "id": "axum-body-limit",
+  "parentID": "axum-extractors",
+  "order": 4,
+  "title": "Body Size Limits and 413",
+  "concept": "DefaultBodyLimit for buffering extractors, an explicit limit for raw bodies",
+  "minutes": 25,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Bound request bodies with `DefaultBodyLimit`: a router-wide limit, tighter and looser limits on single routes, and an explicit `to_bytes` limit where a handler reads the raw request.",
+    "rule": "Every body a server buffers needs a limit: DefaultBodyLimit sets it for String and Bytes, the innermost setting wins, and raw Request or Body reads are bounded by hand.",
+    "explanation": "A body extractor reads the whole body into memory before your handler runs. Without a limit, one client could send gigabytes and exhaust the server's memory. Axum therefore limits the extractors that buffer a body, `String` and `Bytes` here and `Json` and `Form` on desktop, to 2 MiB (2,097,152 bytes) by default. Above the limit the extractor's rejection answers 413 with the text Failed to buffer the request body: length limit exceeded. RFC 9110 calls 413 Content Too Large; the http crate still prints its older name, Payload Too Large.\n\n`DefaultBodyLimit::max(n)` is a layer that changes that limit. On the whole router it sets the default for every route; on one method router, as in `post(set_title).layer(DefaultBodyLimit::max(16))`, it applies to that route alone. The innermost setting wins, so a route can be tighter (16 bytes for a title) or looser (256 bytes for an import) than the router-wide 64. The limit is inclusive: 64 bytes pass and 65 are rejected. It counts the bytes actually read, not what a `content-length` header claims. `DefaultBodyLimit::disable()` removes the limit for a route that must accept large uploads, which then needs a bound of its own.\n\nThe limit is read only by the extractors that buffer the body. A handler that takes the whole `Request`, or the `Body` stream, receives an unlimited body: checked here, a 40-byte body passed through a `Body` extractor despite a 16-byte `DefaultBodyLimit`. Such a handler bounds the read itself with `axum::body::to_bytes(body, limit)`, which fails as soon as more than `limit` bytes arrive. In memory that is its only failure; on a server a dropped connection fails there too. Assuming that the router-wide layer covers the raw body is this lab's wrong variant: the 33-byte upload gets through.\n\nOn desktop, tower-http's `RequestBodyLimitLayer` complements this: it limits the body for every route, raw reads included, and rejects a request whose `content-length` already exceeds the limit before reading it. It belongs to the desktop profile. A reverse proxy in front of the service usually has a limit of its own; set yours anyway, because the service should not depend on how it is deployed.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test raw` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    extract::DefaultBodyLimit,\n    http::Request,\n    routing::post,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nfn main() {\n    // String, Bytes and (on desktop) Json read at most 8 bytes on this router.\n    let app: Router = Router::new()\n        .route(\"/echo\", post(|body: String| async move { body }))\n        .layer(DefaultBodyLimit::max(8));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for text in [\"8 bytes!\", \"nine byte\"] {\n            let request = Request::builder()\n                .method(\"POST\")\n                .uri(\"/echo\")\n                .body(Body::from(text))\n                .unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let status = response.status();\n            let body = to_bytes(response.into_body(), 1024).await.unwrap();\n            println!(\n                \"{} bytes -> {status} {}\",\n                text.len(),\n                String::from_utf8_lossy(&body)\n            );\n        }\n    });\n}\n",
+    "exampleCaption": "DefaultBodyLimit::max(8): an 8-byte body is echoed, and a 9-byte body is answered 413 before the handler runs.",
+    "practiceCode": "//! Lab: bound every request body. A router-wide limit, a tighter and a\n//! looser limit on single routes, and an explicit limit where the handler\n//! reads the raw request body itself.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::{DefaultBodyLimit, Request},\n    http::StatusCode,\n    routing::post,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\nconst NOTE_LIMIT: usize = 64;\nconst TITLE_LIMIT: usize = 16;\nconst IMPORT_LIMIT: usize = 256;\nconst UPLOAD_LIMIT: usize = 32;\n\nasync fn create_note(note: String) -> (StatusCode, String) {\n    (StatusCode::CREATED, format!(\"note of {} bytes\", note.len()))\n}\n\nasync fn set_title(title: String) -> String {\n    format!(\"title set to {title}\")\n}\n\nasync fn import(batch: String) -> (StatusCode, String) {\n    let lines = batch.lines().count();\n    (StatusCode::CREATED, format!(\"imported {lines} lines\"))\n}\n\n/// Takes the whole Request, so DefaultBodyLimit does not apply here:\n/// the handler bounds the body itself with `to_bytes`.\nasync fn upload(request: Request) -> (StatusCode, String) {\n    // TODO: this reads any size. Bound it with UPLOAD_LIMIT instead.\n    match to_bytes(request.into_body(), usize::MAX).await {\n        Ok(bytes) => (\n            StatusCode::CREATED,\n            format!(\"uploaded {} bytes\", bytes.len()),\n        ),\n        // In memory the only failure is the limit; on a server a dropped\n        // connection would also end up here.\n        Err(_) => (\n            StatusCode::PAYLOAD_TOO_LARGE,\n            format!(\"uploads are limited to {UPLOAD_LIMIT} bytes\"),\n        ),\n    }\n}\n\nfn app() -> Router {\n    // TODO: limit every route to NOTE_LIMIT bytes, /title to TITLE_LIMIT\n    // and /import to IMPORT_LIMIT, using DefaultBodyLimit::max as a layer.\n    Router::new()\n        .route(\"/notes\", post(create_note))\n        .route(\"/title\", post(set_title))\n        .route(\"/import\", post(import))\n        .route(\"/upload\", post(upload))\n}\n\nasync fn send(app: &Router, uri: &str, body: String) -> (StatusCode, String) {\n    let request = Request::builder()\n        .method(\"POST\")\n        .uri(uri)\n        .body(Body::from(body))\n        .unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    const TOO_LARGE: &str = \"Failed to buffer the request body: length limit exceeded\";\n    run(async {\n        let app = app();\n        let checks = [\n            (\n                \"/notes\",\n                \"n\".repeat(64),\n                StatusCode::CREATED,\n                \"note of 64 bytes\",\n            ),\n            (\n                \"/notes\",\n                \"n\".repeat(65),\n                StatusCode::PAYLOAD_TOO_LARGE,\n                TOO_LARGE,\n            ),\n            (\n                \"/title\",\n                \"sixteen bytes ok\".to_owned(),\n                StatusCode::OK,\n                \"title set to sixteen bytes ok\",\n            ),\n            (\n                \"/title\",\n                \"seventeen bytes!!\".to_owned(),\n                StatusCode::PAYLOAD_TOO_LARGE,\n                TOO_LARGE,\n            ),\n            (\n                \"/import\",\n                \"task\\n\".repeat(40),\n                StatusCode::CREATED,\n                \"imported 40 lines\",\n            ),\n            (\n                \"/import\",\n                \"task\\n\".repeat(52),\n                StatusCode::PAYLOAD_TOO_LARGE,\n                TOO_LARGE,\n            ),\n            (\n                \"/upload\",\n                \"u\".repeat(32),\n                StatusCode::CREATED,\n                \"uploaded 32 bytes\",\n            ),\n            (\n                \"/upload\",\n                \"u\".repeat(33),\n                StatusCode::PAYLOAD_TOO_LARGE,\n                \"uploads are limited to 32 bytes\",\n            ),\n            (\n                \"/upload\",\n                \"u\".repeat(5000),\n                StatusCode::PAYLOAD_TOO_LARGE,\n                \"uploads are limited to 32 bytes\",\n            ),\n        ];\n        for (uri, body, status, text) in checks {\n            let size = body.len();\n            let actual = send(&app, uri, body).await;\n            assert_eq!(\n                actual,\n                (status, text.to_owned()),\n                \"POST {uri} with {size} bytes\"\n            );\n            println!(\"POST {uri} with {size} bytes -> {} {}\", actual.0, actual.1);\n        }\n    });\n    println!(\"axum-body-limit: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn a_limit_accepts_its_size_and_rejects_one_byte_more() {\n        let app = app();\n        assert_eq!(\n            run(send(&app, \"/title\", \"x\".repeat(TITLE_LIMIT))).0,\n            StatusCode::OK\n        );\n        assert_eq!(\n            run(send(&app, \"/title\", \"x\".repeat(TITLE_LIMIT + 1))).0,\n            StatusCode::PAYLOAD_TOO_LARGE\n        );\n    }\n\n    #[test]\n    fn raw_request_bodies_need_their_own_limit() {\n        assert_eq!(\n            run(send(&app(), \"/upload\", \"x\".repeat(UPLOAD_LIMIT + 1))).0,\n            StatusCode::PAYLOAD_TOO_LARGE\n        );\n    }\n\n    #[test]\n    fn a_route_layer_can_raise_the_router_limit() {\n        assert_eq!(\n            run(send(&app(), \"/import\", \"x\".repeat(IMPORT_LIMIT))).0,\n            StatusCode::CREATED\n        );\n    }\n}\n",
+    "task": "In `app()`, add `DefaultBodyLimit::max(NOTE_LIMIT)` as a router-wide layer and per-route layers of TITLE_LIMIT on /title and IMPORT_LIMIT on /import. In `upload`, read the raw body with `to_bytes(.., UPLOAD_LIMIT)`, which answers 413 `uploads are limited to 32 bytes` when it fails. Run until `axum-body-limit: all checks passed`.",
+    "success": "Bodies exactly at each limit are accepted and one byte more is 413, /import accepts more than the router-wide limit, the raw upload enforces its own 32 bytes, and the three unit tests pass.",
+    "question": "The router has `.layer(DefaultBodyLimit::max(64))`, and a handler takes `request: Request` and calls `to_bytes(request.into_body(), usize::MAX)`. What happens to a 5,000-byte body?",
+    "answers": [
+      "413, because the router-wide layer limits every body",
+      "It is read completely: DefaultBodyLimit applies to buffering extractors such as String, not to a raw Request",
+      "The program does not compile"
+    ],
+    "correctAnswer": 1,
+    "feedback": "DefaultBodyLimit configures String, Bytes and Json. A raw Request or Body is not limited by it, so the handler must pass a real limit to `to_bytes`.",
+    "recall": [
+      {
+        "question": "The router has `DefaultBodyLimit::max(64)`, and /import has `post(import).layer(DefaultBodyLimit::max(256))`. What happens to a 200-byte POST to /import, and to /notes?",
+        "answer": "/import accepts it: the innermost setting wins, so a route can raise the limit as well as lower it. /notes still uses the router-wide 64 bytes and answers 413."
+      },
+      {
+        "question": "Why does the lab send exactly 64 and exactly 65 bytes to /notes?",
+        "answer": "Limits are a classic off-by-one boundary. The limit is inclusive, so 64 bytes must pass and 65 must fail; a far smaller and a far larger body would not show whether the boundary is right."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Axum limits every request body automatically, so handlers never have to think about size.",
+    "correction": "Only the buffering extractors are limited by default (2 MiB). Choose limits per route with DefaultBodyLimit, and bound raw Request or Body reads yourself with `to_bytes`.",
+    "traceSteps": [
+      {
+        "title": "Configure",
+        "detail": "DefaultBodyLimit layers set 64 bytes for the router, 16 for /title and 256 for /import; the innermost wins."
+      },
+      {
+        "title": "Extract",
+        "detail": "`String` counts the bytes it reads and rejects the first byte over the limit with 413."
+      },
+      {
+        "title": "Raw reads",
+        "detail": "`upload` takes the `Request`, so it calls `to_bytes(body, 32)` and maps the error to its own 413."
+      }
+    ],
+    "transferChallenge": "Add an /avatar route that accepts up to 4,096 bytes using `DefaultBodyLimit::disable()` plus its own `to_bytes` limit, and test 4,096 and 4,097 bytes.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Your Own Extractor with FromRequestParts",
+        "concept": "Implement FromRequestParts once; every handler that takes the type is protected"
+      },
+      {
+        "direction": "next",
+        "title": "Status, Headers and Bodies with IntoResponse",
+        "concept": "Tuples, StatusCode and your own types become responses"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "DefaultBodyLimit",
+      "url": "https://docs.rs/axum/0.8.9/axum/extract/struct.DefaultBodyLimit.html"
+    },
+    {
+      "title": "RFC 9110: 413 Content Too Large",
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-413-content-too-large"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-body-limit.png",
+    "alt": "Diagram for Body Size Limits and 413: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "DefaultBodyLimit::max(8): an 8-byte body is echoed, and a 9-byte body is answered 413 before the handler runs."
+  },
+  "contentDigest": "eee039e17bcf3984e2a8daf97d488462774c4e8f02394dea3265404671a13645"
+}

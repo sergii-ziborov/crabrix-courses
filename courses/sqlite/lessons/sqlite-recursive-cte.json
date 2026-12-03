@@ -1,0 +1,82 @@
+{
+  "id": "sqlite-recursive-cte",
+  "parentID": "sqlite-queries",
+  "order": 2,
+  "title": "Walk a Tree with WITH RECURSIVE",
+  "concept": "A recursive CTE with a starting row, a step that joins children, a depth, a path and a loop guard",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "`WITH RECURSIVE` builds a result from a starting row and a step that SQLite repeats on the rows it just produced, which walks parent and child links of any depth in one query.",
+    "rule": "Write the starting row, `UNION ALL`, and a step that joins the table to the CTE; carry the depth and path you need as columns, and stop at a row already on the path so bad data with a loop cannot run forever.",
+    "explanation": "Categories form a tree: `categories (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories (id), name TEXT NOT NULL)`. Kitchen belongs to Home, Knives to Kitchen. A shop page needs a category and everything below it, at any depth. A fixed number of self-joins handles a fixed depth only; a recursive common table expression (CTE) handles all of them.\n\nA recursive CTE has two parts joined by `UNION ALL`. The anchor, `SELECT id, 0, name FROM categories WHERE id = ?1`, produces the starting row. The recursive step, `SELECT c.id, t.depth + 1, t.path || ' > ' || c.name FROM categories AS c JOIN tree AS t ON c.parent_id = t.id`, refers to the CTE itself. SQLite runs the anchor, puts its rows in a queue and runs the step for each queued row, adding what it produces to the result and to the queue, until the queue is empty. The direction lives in the join: `c.parent_id = t.id` walks down to children, `c.id = t.parent_id` walks up to ancestors.\n\nColumns carry what each row needs to know about the way there. `depth` grows by one per step. `path` concatenates the names, and because every step appends to its parent's path, `ORDER BY path` lists a parent directly before its children, which is exactly the indented order of a tree view. Order the final SELECT explicitly; the order in which the queue happens to run is not a promise.\n\nA foreign key guarantees that a parent exists, not that the links form a tree. One wrong update, a category moved below its own grandchild, creates a loop, and the step then produces rows forever. On the device the host interrupts the call after about two seconds with `interrupted`; on a desktop the query keeps running until it fails or you stop it. Guard it: carry a `visited` column such as `'/3/7/'` and continue only to children for which `instr(t.visited, '/' || c.id || '/') = 0`. `UNION` instead of `UNION ALL` drops duplicate rows, which ends a loop only when every column repeats; a growing depth or path never repeats, so it does not help here. A depth limit such as `WHERE t.depth < 10` ends the query but lists the loop's rows again and again.\n\nRecursive CTEs do more than trees. `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)` generates numbers, which the indexes unit already used to fill test tables, and the same pattern produces every day of a month for a calendar report. Each query runs under the host's limits of 1000 rows and about two seconds per call.\n\nTerminal practice: Create `categories` in `shop.db` with the rows from the task, then run your query with literal ids: 1, 3, a leaf and 99. Make the loop with `UPDATE categories SET parent_id = 11 WHERE id = 9`, run the query without the `visited` guard and read the error, then put the guard back.\n\nThe compiler lab is graded by a private caller that the app supplies; it never appears in your project. Edit only `solution.rs`. Each graded run gets its own fresh database, so the lab never touches the databases of your projects, and an unchanged starter, a wrong answer or a printed success message does not pass.",
+    "exampleCode": "use std::collections::{HashMap, HashSet};\n\n// Walk UP from one employee to the top of the org chart, stopping at a loop.\nconst CHAIN: &str = \"\\\nWITH RECURSIVE chain(id, name, manager_id, steps, seen) AS (\n    SELECT id, name, manager_id, 0, '/' || id || '/' FROM staff WHERE id = ?1\n    UNION ALL\n    SELECT s.id, s.name, s.manager_id, c.steps + 1, c.seen || s.id || '/'\n    FROM staff AS s\n    JOIN chain AS c ON s.id = c.manager_id\n    WHERE instr(c.seen, '/' || s.id || '/') = 0\n)\nSELECT name, steps FROM chain ORDER BY steps\";\n\nfn main() {\n    println!(\"{CHAIN}\");\n    // id -> (name, manager); 5 and 6 manage each other: bad data a foreign key allows.\n    let staff: HashMap<u32, (&str, Option<u32>)> = HashMap::from([\n        (1, (\"Grace\", None)),\n        (2, (\"Alan\", Some(1))),\n        (3, (\"Ada\", Some(2))),\n        (5, (\"Loop A\", Some(6))),\n        (6, (\"Loop B\", Some(5))),\n    ]);\n    for start in [3, 5] {\n        let (mut chain, mut seen, mut next) = (Vec::new(), HashSet::new(), Some(start));\n        // The anchor row is `start`; each recursive step adds one row; `seen` ends a loop.\n        while let Some(id) = next {\n            if !seen.insert(id) {\n                break;\n            }\n            let (name, manager) = staff[&id];\n            chain.push(name);\n            next = manager;\n        }\n        println!(\"from {start}: {}\", chain.join(\" -> \"));\n    }\n}\n",
+    "exampleCaption": "The same walk in SQL and in Rust: up an org chart from one employee, with a `seen` set that stops at a management loop.",
+    "practiceCode": "/// One WITH RECURSIVE query: the category ?1 (a JSON number) and everything below it.\n/// Columns: id, depth, path; ordered by path. A category already on the path is not\n/// visited again, so bad data with a parent loop still ends. See the lesson task.\npub fn subtree_sql() -> &'static str {\n    todo!(\"implement the contract\")\n}\n",
+    "task": "In `solution.rs`, return one query for `categories (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories (id), name TEXT NOT NULL)`. `?1` is a category id sent as a JSON number. Return that category and every category below it with the columns `id`, `depth` (0 for `?1`, one more per level) and `path` (the names from `?1` down to the row, joined with ` > `, so the start's path is its own name), ordered by `path`. The data may contain a loop of parent links; a category that is already on the current path is not visited again. An id that does not exist returns no rows. The fixture: 1 Home; 2 Kitchen and 5 Garden under Home; 3 Knives and 4 Cookware under Kitchen; 7 Chef knives and 12 Knife blocks under Knives; 6 Tools under Garden; 8 Books with 13 Crime; and the loop 9 Loop A, 10 Loop B, 11 Loop C, each the parent of the next and 11 the parent of 9.",
+    "success": "The private caller compares the subtrees of Home, Knives, a leaf, Crime and a missing id, gets three rows for the loop, and sees every path below Garden change after it moves under Kitchen.",
+    "question": "In `WITH RECURSIVE tree(id) AS (SELECT ?1 UNION ALL SELECT c.id FROM categories c JOIN tree t ON …)`, what does the recursive step see as `tree`?",
+    "answers": [
+      "The whole categories table",
+      "Only the anchor row, on every step",
+      "The finished result of the CTE",
+      "The rows produced by the previous step, one queued row at a time"
+    ],
+    "correctAnswer": 3,
+    "feedback": "SQLite queues the anchor's rows and runs the step for each queued row; whatever the step returns is added to the result and queued in turn. The CTE ends when the queue is empty.",
+    "recall": [
+      {
+        "question": "Why does `ORDER BY path` list a category directly before its own children?",
+        "answer": "Each child's path is its parent's path plus ` > ` and its name, so it starts with the parent's path and sorts right after it, before the parent's next sibling."
+      },
+      {
+        "question": "Which part of this step decides whether the query walks down to children or up to ancestors?",
+        "code": "SELECT c.id, t.depth + 1\nFROM categories AS c\nJOIN tree AS t ON c.parent_id = t.id",
+        "answer": "The join condition. `c.parent_id = t.id` finds rows whose parent is the current row, so it walks down. `c.id = t.parent_id` would find the current row's parent and walk up."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“A foreign key on `parent_id` makes the categories a proper tree, so the recursion always ends.”",
+    "correction": "The foreign key only guarantees that each parent exists. Parents can still form a loop, and only a guard on the path ends the recursion there.",
+    "traceSteps": [
+      {
+        "title": "Anchor",
+        "detail": "`?1 = 1` produces `(1, 0, 'Home', '/1/')` and queues it."
+      },
+      {
+        "title": "Step",
+        "detail": "The children of Home add Kitchen and Garden at depth 1, then their children at depth 2, each with a longer path."
+      },
+      {
+        "title": "Guard",
+        "detail": "Starting at Loop B, the walk reaches Loop C and Loop A; Loop A's child Loop B is already in `visited`, so it stops."
+      }
+    ],
+    "transferChallenge": "Write the opposite query: the breadcrumb for one category, from the root down to it, as one text such as `Home > Kitchen > Knives`. Walk up from `?1` and assemble the text in the right order.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "GROUP BY, HAVING and Aggregates",
+        "concept": "Filter rows with WHERE and groups with HAVING"
+      },
+      {
+        "direction": "next",
+        "title": "Running Totals and Rankings with Window Functions",
+        "concept": "OVER, PARTITION BY, frames and rank()"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "The WITH clause and recursive CTEs",
+      "url": "https://www.sqlite.org/lang_with.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-recursive-cte.png",
+    "alt": "Diagram for Walk a Tree with WITH RECURSIVE: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "The same walk in SQL and in Rust: up an org chart from one employee, with a `seen` set that stops at a management loop."
+  },
+  "contentDigest": "86544c3b11ffb654c2e23e5418f21f69f1cf3c4c64b17423553a033bf50ee546"
+}

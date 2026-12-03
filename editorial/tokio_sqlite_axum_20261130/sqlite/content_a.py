@@ -54,6 +54,7 @@ LESSONS_A = [
         ],
         "transferChallenge": "Write a `reset.sql` that drops and recreates your two tables inside `BEGIN` and `COMMIT`, and explain why it must stay one command rather than two.",
         "connections": [
+            {"direction": "previous", "title": "Why SQLite", "concept": "A library inside your program, one writer with many readers"},
             {"direction": "next", "title": "Constraints Guard Every Write", "concept": "NOT NULL, CHECK, UNIQUE, DEFAULT and STRICT"},
         ],
         "resources": [

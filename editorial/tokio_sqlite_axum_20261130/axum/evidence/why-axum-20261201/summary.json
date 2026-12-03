@@ -1,0 +1,80 @@
+{
+  "recorded": "2026-12-01",
+  "machine": "Apple M4, macOS 27.2 (the authoring Mac)",
+  "endpoint": "GET /api/hello -> {\"message\":\"hello\"} as application/json",
+  "load": "ApacheBench (/usr/sbin/ab) -n 20000 -c 50, no keep-alive, over 127.0.0.1; bench.py runs it twice per server and the warm second run (run2) is reported",
+  "servers": {
+    "axum": "axum 0.8.9 on tokio 1.54.1 (multi-thread runtime, #[tokio::main]), serde_json 1.0.154; release build; rust-axum/",
+    "express": "Express 5.3.0 on Node.js 22.13.1, one process; node-express/",
+    "next": "Next.js 15.5.29, `next build` then `next start`, App Router route handler; next15/"
+  },
+  "table": {
+    "idleRssMB": {
+      "axum": 2.9,
+      "express": 57.6,
+      "next": 179.9,
+      "source": "results-*.json idle_rss_mb"
+    },
+    "peakRssUnderLoadMB": {
+      "axum": 3.1,
+      "express": 94.8,
+      "next": 287.6,
+      "source": "results-*.json run2.peak_rss_mb"
+    },
+    "requestsPerSecond": {
+      "axum": "21176.03",
+      "express": "10794.30",
+      "next": "1845.34",
+      "source": "results-*.json run2.rps"
+    },
+    "meanLatencyMs": {
+      "axum": "2.361",
+      "express": "4.632",
+      "next": "27.095",
+      "source": "results-*.json run2.mean_ms"
+    },
+    "p99LatencyMs": {
+      "axum": "13",
+      "express": "13",
+      "next": "144",
+      "source": "results-*.json run2.p99_ms"
+    },
+    "cpuSecondsFor20000Requests": {
+      "axum": 0.68,
+      "express": 2.15,
+      "next": 9.42,
+      "source": "results-*.json run2.cpu_s"
+    },
+    "coldStartMedianMs": {
+      "axum": 6.6,
+      "express": 166,
+      "next": 794,
+      "source": "cold.py median over repeated launches, reported by the owner; the per-run output was not kept in /tmp/crabrix-bench. The cold_start_ms field in results-*.json is the single first launch (316.2, 112.0 and 1163.7 ms) and is not used."
+    },
+    "deploySize": {
+      "axum": "1.6 MiB release binary",
+      "express": "3.8 MiB node_modules",
+      "next": "about 323 MiB: 321.2 MiB production node_modules (npm prune --omit=dev) + 1.35 MiB .next without its 34.63 MiB build cache",
+      "source": "reported by the owner; cross-checked below"
+    }
+  },
+  "crossCheck20261201": {
+    "axumReleaseBinaryBytes": 1668800,
+    "axumStrippedBinaryBytes": 1256144,
+    "expressNodeModulesKiB_du_sk": 3848,
+    "nextNodeModulesKiB_du_sk": 356796,
+    "nextDevDependenciesKiB_du_sk": {
+      "typescript": 23388,
+      "@types": 2976
+    },
+    "nextProductionNodeModulesKiB": 330432,
+    "nextDotNextKiB_du_sk": 36848,
+    "note": "1,668,800 bytes = 1.59 MiB; stripped 1.20 MiB. 3,848 KiB = 3.76 MiB. The benchmark measured production-only node_modules at 321.20 MiB (npm prune --omit=dev on a copy; 124.09 MiB is @next/swc-darwin-arm64) and .next at 35.98 MiB, of which 34.63 MiB is build cache that is not deployed: 322.56 MiB in total. The lesson states both parts."
+  },
+  "caveats": [
+    "Next.js is a full-stack React framework; this test uses none of its page rendering, so the numbers show runtime cost for one JSON route, not a verdict on Next.js.",
+    "One machine, one run per server (warm second run), loopback, no keep-alive: connection setup is part of every request.",
+    "Express runs as a single Node.js process; a cluster would raise throughput and memory together.",
+    "Real APIs usually wait on a database or other services, which shrinks the framework's share of latency."
+  ]
+}

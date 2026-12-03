@@ -1,0 +1,89 @@
+{
+  "id": "axum-raw-query",
+  "parentID": "axum-extractors",
+  "order": 2,
+  "title": "Parse and Validate a Raw Query",
+  "concept": "RawQuery, key=value pairs, percent-decoding and a 400 for every bad input",
+  "minutes": 30,
+  "exerciseKind": "runnable",
+  "writing": {
+    "summary": "Turn the raw query string into a typed filter by hand: decode `+` and `%XX`, reject unknown and repeated keys, validate every value and answer 400 with a precise message.",
+    "rule": "Parse the whole query into one typed value before using any of it; unknown, repeated, undecodable or out-of-range parameters are a 400 that names the problem.",
+    "explanation": "The query is the part of the request target after `?`. Axum's `RawQuery` extractor hands it over undecoded as `Option<String>`: None when there is no `?`, and an empty string for a bare `?`. It reads only the request head and never rejects. Splitting is your code: pieces are separated by `&`, each piece is `key=value` split at the first `=`, and empty pieces such as the one after a trailing `&` are skipped. The order of pieces carries no meaning, so ?limit=1&status=done and ?status=done&limit=1 must produce the same filter.\n\nKeys and values are percent-encoded. `%XX` is one byte written in hexadecimal, and in the form encoding used by query strings `+` stands for a space. A title such as café arrives as caf%C3%A9: two bytes that together are the UTF-8 encoding of é. Decode into bytes first and build the `String` at the end, so a broken escape such as %ZZ, or bytes that are not UTF-8 such as %FF, become a 400 instead of garbage. Decode keys as well: st%61tus is the key status.\n\nDecide the policy for surprises explicitly. This lab is strict. An unknown key is a 400, so a client's typo, colour instead of status, is reported instead of silently ignored. A repeated key is a 400 because it is ambiguous: keeping the last value would let ?status=open&status=done mean done, which is this lab's wrong variant. Every valid parameter has a default (limit 10), a range (1 to 20) and an error message that tells the client exactly what to fix.\n\nOn desktop you would write `Query<Filter>` with `#[derive(Deserialize)]`, using Axum's `query` feature. Checked on desktop with Axum 0.8.9 while this lesson was written: it decodes `+` and `%XX`, answers 400 for a repeated field (duplicate field) and for a value that does not fit the type, but it ignores unknown keys unless the struct has `#[serde(deny_unknown_fields)]`. Range checks such as 1 to 20 remain your code either way.\n\nLocal Cargo profile: the project pins Axum 0.8.9 with `default-features = false`, Tower 0.5.2 with only `util` (for `ServiceExt::oneshot`) and Tokio 1.54.1 with only `rt`, and it ships its Cargo.lock. Prepare the pinned packages once on each device; after that Run, Debug and the terminal work without a network. The first build compiles 22 crates on the phone and takes about two minutes (measured on an iPhone 13 mini), and the phone gets warm while it runs; later builds normally reuse the compiled dependencies. The router runs in memory: every request goes through `oneshot`, and no socket is opened. Desktop only, not part of this profile: `axum::serve`, `tokio::net::TcpListener`, `#[tokio::main]` and `#[tokio::test]` (Tokio's macros, net and multi-thread features), Axum's `json` and `query` features (`Json`, `Query`), and serde derive macros such as `#[derive(Deserialize)]`.\n\nTerminal practice: `cargo run` prints one line per check and the success line; `cargo test` runs the unit tests in src/main.rs, and `cargo test repeated` runs only the tests whose names contain that word. Run `cargo fmt --check` before you finish, `cargo check` for a quick compile without running, and `cargo tree` to see the pinned crates. Do not use `cargo serve` with this project: it is the std-only HTTP adapter of the route lessons and refuses projects with dependencies.\n\nHow the lab is graded: the app accepts the lab when you changed the starter, the project built and exited successfully, and stdout contains the success line. The line is printed only after every assertion in `main` has passed, so it is the assertions, not the line, that carry the proof. Deleting them and printing the line by hand would fool the counter but not you.",
+    "exampleCode": "use axum::{\n    body::{to_bytes, Body},\n    extract::RawQuery,\n    http::Request,\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n// RawQuery hands over the text after `?`, undecoded, or None without a `?`.\nasync fn pairs(RawQuery(raw): RawQuery) -> String {\n    let Some(raw) = raw else {\n        return \"no query\".to_owned();\n    };\n    let found: Vec<String> = raw\n        .split('&')\n        .filter(|piece| !piece.is_empty())\n        .map(|piece| match piece.split_once('=') {\n            Some((key, value)) => format!(\"{key}={value:?}\"),\n            None => format!(\"{piece} without a value\"),\n        })\n        .collect();\n    found.join(\" | \")\n}\n\nfn main() {\n    let app: Router = Router::new().route(\"/echo\", get(pairs));\n    let runtime = Builder::new_current_thread().build().unwrap();\n    runtime.block_on(async {\n        for uri in [\"/echo\", \"/echo?b=2&a=1\", \"/echo?q=new+york&flag&\"] {\n            let request = Request::builder().uri(uri).body(Body::empty()).unwrap();\n            let response = app.clone().oneshot(request).await.unwrap();\n            let body = to_bytes(response.into_body(), 1024).await.unwrap();\n            println!(\"{uri} -> {}\", String::from_utf8_lossy(&body));\n        }\n    });\n}\n",
+    "exampleCaption": "RawQuery hands over the undecoded text after the question mark, or None without one; splitting it into key and value pairs is your code.",
+    "practiceCode": "//! Lab: parse and validate a raw query string by hand, and answer 400 with a\n//! precise message for every malformed request.\nuse axum::{\n    body::{to_bytes, Body},\n    extract::RawQuery,\n    http::{Request, StatusCode},\n    routing::get,\n    Router,\n};\nuse tokio::runtime::Builder;\nuse tower::ServiceExt;\n\n/// (title, done)\nconst TASKS: [(&str, bool); 5] = [\n    (\"write docs\", false),\n    (\"fix login\", true),\n    (\"café menu\", false),\n    (\"plan sprint\", false),\n    (\"ship release\", true),\n];\n\n#[derive(Debug, PartialEq)]\nstruct Filter {\n    /// Some(true) keeps done tasks, Some(false) open ones, None both.\n    done: Option<bool>,\n    /// Lowercase text the title must contain.\n    text: Option<String>,\n    limit: usize,\n}\n\nimpl Filter {\n    fn keeps(&self, title: &str, done: bool) -> bool {\n        self.done.map_or(true, |wanted| wanted == done)\n            && self\n                .text\n                .as_ref()\n                .map_or(true, |text| title.contains(text.as_str()))\n    }\n}\n\n/// Decodes one query component: `+` is a space and `%XX` is one byte.\n/// None for a broken escape or for bytes that are not UTF-8.\nfn decode(component: &str) -> Option<String> {\n    let mut bytes = Vec::new();\n    let mut input = component.bytes();\n    while let Some(byte) = input.next() {\n        match byte {\n            b'+' => bytes.push(b' '),\n            b'%' => {\n                let high = (input.next()? as char).to_digit(16)?;\n                let low = (input.next()? as char).to_digit(16)?;\n                bytes.push((high * 16 + low) as u8);\n            }\n            other => bytes.push(other),\n        }\n    }\n    String::from_utf8(bytes).ok()\n}\n\n/// Turns `status=open&q=docs&limit=2` into a Filter. Rules: empty pieces\n/// are skipped; every piece is key=value; keys may appear once; status is\n/// open or done; q is non-blank; limit is 1 to 20 (default 10).\nfn parse_filter(raw: Option<&str>) -> Result<Filter, String> {\n    // TODO: split on '&' and skip empty pieces; split each piece at the\n    // first '='; decode key and value; reject a repeated or unknown key;\n    // validate status, q and limit with the messages listed in the task.\n    todo!(\"parse the raw query into a Filter\")\n}\n\n/// GET /tasks: 200 with matching titles, or 400 with the parse error.\nasync fn search(RawQuery(raw): RawQuery) -> Result<String, (StatusCode, String)> {\n    // TODO: map a parse error to 400, then join the titles that the filter\n    // keeps (at most `limit`) with \", \", or answer \"no matching tasks\".\n    todo!(\"parse, filter and answer\")\n}\n\nfn app() -> Router {\n    Router::new().route(\"/tasks\", get(search))\n}\n\nasync fn send(app: &Router, uri: &str) -> (StatusCode, String) {\n    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();\n    let response = app.clone().oneshot(request).await.unwrap();\n    let status = response.status();\n    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();\n    (status, String::from_utf8(bytes.to_vec()).unwrap())\n}\n\nfn run<F: std::future::Future>(future: F) -> F::Output {\n    Builder::new_current_thread()\n        .build()\n        .unwrap()\n        .block_on(future)\n}\n\nfn main() {\n    const ALL: &str = \"write docs, fix login, café menu, plan sprint, ship release\";\n    const OPEN: &str = \"write docs, café menu, plan sprint\";\n    const LIMIT: &str = \"limit must be a number from 1 to 20\";\n    run(async {\n        let app = app();\n        let checks = [\n            (\"/tasks\", StatusCode::OK, ALL),\n            (\"/tasks?status=open\", StatusCode::OK, OPEN),\n            (\"/tasks?status=done&limit=1\", StatusCode::OK, \"fix login\"),\n            (\"/tasks?limit=1&status=done\", StatusCode::OK, \"fix login\"),\n            (\"/tasks?q=Write+DOCS\", StatusCode::OK, \"write docs\"),\n            (\"/tasks?q=caf%C3%A9\", StatusCode::OK, \"café menu\"),\n            (\"/tasks?status=open&\", StatusCode::OK, OPEN),\n            (\"/tasks?q=zebra\", StatusCode::OK, \"no matching tasks\"),\n            (\n                \"/tasks?status=closed\",\n                StatusCode::BAD_REQUEST,\n                \"status must be open or done\",\n            ),\n            (\"/tasks?limit=0\", StatusCode::BAD_REQUEST, LIMIT),\n            (\"/tasks?limit=ten\", StatusCode::BAD_REQUEST, LIMIT),\n            (\n                \"/tasks?status=open&status=done\",\n                StatusCode::BAD_REQUEST,\n                \"repeated parameter status\",\n            ),\n            (\n                \"/tasks?colour=red\",\n                StatusCode::BAD_REQUEST,\n                \"unknown parameter colour\",\n            ),\n            (\n                \"/tasks?q=%ZZ\",\n                StatusCode::BAD_REQUEST,\n                \"bad percent-encoding in q=%ZZ\",\n            ),\n            (\n                \"/tasks?q=%FF\",\n                StatusCode::BAD_REQUEST,\n                \"bad percent-encoding in q=%FF\",\n            ),\n            (\n                \"/tasks?status\",\n                StatusCode::BAD_REQUEST,\n                \"expected key=value, got status\",\n            ),\n            (\"/tasks?q=+\", StatusCode::BAD_REQUEST, \"q must not be empty\"),\n        ];\n        for (uri, status, body) in checks {\n            let actual = send(&app, uri).await;\n            assert_eq!(actual, (status, body.to_owned()), \"GET {uri}\");\n            println!(\"GET {uri} -> {} {}\", actual.0, actual.1);\n        }\n    });\n    println!(\"axum-raw-query: all checks passed\");\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn defaults_apply_without_a_query() {\n        let expected = Filter {\n            done: None,\n            text: None,\n            limit: 10,\n        };\n        assert_eq!(parse_filter(None), Ok(expected));\n    }\n\n    #[test]\n    fn repeated_parameters_are_rejected() {\n        assert_eq!(\n            run(send(&app(), \"/tasks?limit=2&limit=3\")),\n            (\n                StatusCode::BAD_REQUEST,\n                \"repeated parameter limit\".to_owned()\n            )\n        );\n    }\n\n    #[test]\n    fn escaped_keys_count_as_the_same_key() {\n        assert_eq!(\n            parse_filter(Some(\"status=open&st%61tus=done\")),\n            Err(\"repeated parameter status\".to_owned())\n        );\n    }\n}\n",
+    "task": "Implement `parse_filter`: skip empty pieces, split each at the first `=`, decode key and value with `decode`, reject repeated and unknown keys, and validate status (open or done), q (not blank, lowercased) and limit (1 to 20, default 10) with the messages in the checks. Then implement `search`: map a parse error to 400, and join at most `limit` matching titles with \", \", or answer `no matching tasks`. Run until `axum-raw-query: all checks passed`.",
+    "success": "All seventeen requests answer as listed, including the decoded café, the trailing `&` and every 400 message, and the three unit tests pass.",
+    "question": "A client sends GET /tasks?status=open&status=done. What does this lab's contract answer?",
+    "answers": [
+      "200 with the done tasks, because the last value wins",
+      "400 with repeated parameter status",
+      "200 with all tasks, because the two values cancel out"
+    ],
+    "correctAnswer": 1,
+    "feedback": "A repeated key is ambiguous, so the contract rejects it with 400. Silently keeping the first or the last value would hide a client bug.",
+    "recall": [
+      {
+        "question": "Why does `decode` collect bytes and build the `String` only at the end, instead of turning each `%XX` into a `char`?",
+        "answer": "One character can take several escaped bytes: é is %C3%A9. Only the complete byte sequence can be checked as UTF-8, and `String::from_utf8` rejects invalid bytes such as %FF, which the handler turns into a 400.",
+        "code": "assert_eq!(decode(\"caf%C3%A9\"), Some(\"café\".to_owned()));\nassert_eq!(decode(\"%FF\"), None);"
+      },
+      {
+        "question": "On desktop, how does `Query<Filter>` with a derived `Deserialize` treat ?colour=red, and how do you make it strict?",
+        "answer": "It ignores the unknown key and uses the defaults, so the typo goes unnoticed. Add `#[serde(deny_unknown_fields)]` to the struct to answer 400 instead; range checks such as 1 to 20 still need your own code."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "Query parameters can be read one at a time with a lookup, and anything nobody asked for can be ignored.",
+    "correction": "Parse the whole query once into a typed value, decode every piece, and decide explicitly what unknown, repeated and malformed parameters mean; here each one is a 400.",
+    "traceSteps": [
+      {
+        "title": "Split",
+        "detail": "The raw text is split on `&`; empty pieces are skipped and each piece splits at its first `=`."
+      },
+      {
+        "title": "Decode",
+        "detail": "`+` becomes a space and `%XX` a byte; the bytes must form valid UTF-8."
+      },
+      {
+        "title": "Validate",
+        "detail": "Known keys get typed, ranged values; an unknown or repeated key stops with 400 and a message."
+      }
+    ],
+    "transferChallenge": "Add a `sort` parameter that accepts title or -title. Write the failing check first, and decide whether ?sort= with an empty value is a 400 or the default.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Shared State with State and Arc",
+        "concept": "with_state, Clone, Arc and a short-lived Mutex"
+      },
+      {
+        "direction": "next",
+        "title": "Your Own Extractor with FromRequestParts",
+        "concept": "Implement FromRequestParts once; every handler that takes the type is protected"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "axum 0.8.9 documentation",
+      "url": "https://docs.rs/axum/0.8.9/axum/"
+    },
+    {
+      "title": "RawQuery",
+      "url": "https://docs.rs/axum/0.8.9/axum/extract/struct.RawQuery.html"
+    },
+    {
+      "title": "URL Standard: application/x-www-form-urlencoded",
+      "url": "https://url.spec.whatwg.org/#application/x-www-form-urlencoded"
+    }
+  ],
+  "illustration": {
+    "path": "media/axum-raw-query.png",
+    "alt": "Diagram for Parse and Validate a Raw Query: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "RawQuery hands over the undecoded text after the question mark, or None without one; splitting it into key and value pairs is your code."
+  },
+  "contentDigest": "f6b3e8a7d9c797b1d39fa5557de38491744d9e1e1fe3a42a4f7f3f078b304dbc"
+}

@@ -1,0 +1,91 @@
+{
+  "id": "sqlite-views",
+  "parentID": "sqlite-app-features",
+  "order": 0,
+  "title": "Name a Query with a View",
+  "concept": "A view is a stored SELECT: it holds no rows, uses the table's indexes and must be handled in migrations",
+  "minutes": 20,
+  "exerciseKind": "planned",
+  "writing": {
+    "summary": "`CREATE VIEW` stores a SELECT under a name; every query on the view runs that SELECT against the current rows, so several screens and the terminal share one definition.",
+    "rule": "Use a view to name a query that several places repeat, list its column names explicitly, index the underlying table rather than the view, and drop and recreate views inside any migration that rebuilds a table they read.",
+    "explanation": "The open-tasks screen, the widget and the weekly export all repeat `SELECT id, title FROM tasks WHERE done = 0`. A view names that query once: `CREATE VIEW open_tasks (id, title) AS SELECT id, title FROM tasks WHERE done = 0`. After that, `SELECT * FROM open_tasks ORDER BY title` reads like a table, in your program, in the terminal and in the database browser. A view stores no rows. Each query on it runs the stored SELECT against the rows as they are now, so it is never out of date and takes no space.\n\nBecause SQLite folds the view's SELECT into your query, indexes on the underlying table still apply. With an index on `notes (archived, title)` and a view `active_notes` that filters `archived = 0`, `EXPLAIN QUERY PLAN SELECT title FROM active_notes WHERE title = 'a'` shows `SEARCH notes USING COVERING INDEX notes_by_archived (archived=? AND title=?)`. A view cannot be indexed itself and cannot take parameters; filter it with `WHERE` when you select from it, as here, and the plan tells you whether the filter reached an index.\n\nA view is read-only. `INSERT INTO active_notes …` fails with `cannot modify active_notes because it is a view`. An `INSTEAD OF` trigger can redirect such writes, for example turning `DELETE FROM active_notes` into `UPDATE notes SET archived = 1`, which is occasionally useful when old code must keep working after the schema changed. Usually it is clearer to write to the table.\n\nName the view's columns: `CREATE VIEW open_tasks (id, title) AS …`. Without the list, the view's columns take the names of the expressions, and when a later migration runs `ALTER TABLE tasks RENAME COLUMN title TO name`, SQLite rewrites the view's SELECT and the view's own column becomes `name`, which breaks every caller that reads `title`. With the list, the view keeps `title` while its SELECT follows the rename.\n\nMigrations need two habits. First, SQLite does not check a view when you create it: `CREATE VIEW broken AS SELECT nope FROM notes` succeeds, and the error appears only when something reads the view. After every migration, select from every view in your test. Second, a table rebuild drops the table that views read. With the SQLite 3.54.1 that rusqlite's `bundled` feature compiles in, the final `ALTER TABLE notes_v2 RENAME TO notes` then fails with `error in view active_notes: no such table: main.notes`; Apple's macOS build of SQLite 3.54.0 let the same rename through. Builds differ, so follow SQLite's documented procedure: drop the views that read the table at the start of the migration's transaction and create them again after the rename. `DROP TABLE` also removes the table's indexes and triggers, while views stay behind, still pointing at the name.\n\nTerminal practice: Finish the `due_this_week` view from the practice code, save it as `migrations/003.sql` and run `sqlite3 app.db .read migrations/003.sql`. Select from it, run `EXPLAIN QUERY PLAN SELECT * FROM due_this_week`, then try an `INSERT` into it and read the error. Open the database from the project's file list and find the view in the Schema tab.",
+    "exampleCode": "// A rebuild migration for `tasks`, which the view `open_tasks` reads.\nconst STEPS: &[&str] = &[\n    \"BEGIN IMMEDIATE\",\n    \"DROP VIEW open_tasks\",\n    \"CREATE TABLE tasks_v2 (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)))\",\n    \"INSERT INTO tasks_v2 (id, title, done) SELECT id, title, coalesce(done, 0) FROM tasks\",\n    \"DROP TABLE tasks\",\n    \"ALTER TABLE tasks_v2 RENAME TO tasks\",\n    \"CREATE VIEW open_tasks (id, title) AS SELECT id, title FROM tasks WHERE done = 0\",\n    \"COMMIT\",\n];\n\n// The order SQLite's rebuild procedure needs: views that read the table go first and\n// come back last, inside the same transaction.\nfn check(steps: &[&str]) -> Result<(), String> {\n    let at = |prefix: &str| steps.iter().position(|s| s.starts_with(prefix)).ok_or(format!(\"missing {prefix}\"));\n    let (drop_view, drop_table) = (at(\"DROP VIEW\")?, at(\"DROP TABLE\")?);\n    let (rename, create_view, commit) = (at(\"ALTER TABLE\")?, at(\"CREATE VIEW\")?, at(\"COMMIT\")?);\n    if at(\"BEGIN\")? != 0 || drop_view > drop_table || create_view < rename || commit != steps.len() - 1 {\n        return Err(\"views must be dropped before the rebuild and recreated after it\".into());\n    }\n    Ok(())\n}\n\nfn main() {\n    for step in STEPS {\n        println!(\"{step};\");\n    }\n    println!(\"order: {:?}\", check(STEPS));\n    let late = [STEPS[0], STEPS[2], STEPS[3], STEPS[4], STEPS[5], STEPS[1], STEPS[6], STEPS[7]];\n    println!(\"view dropped late: {:?}\", check(&late));\n}\n",
+    "exampleCaption": "A rebuild migration for `tasks` that drops the view reading it before the rebuild and creates it again after the rename, checked step by step in Rust.",
+    "practiceCode": "// A view for the \"this week\" screen. Complete it so the screen can read\n// `id, title, due` of open tasks due in the next seven days, then save it\n// as migrations/003.sql and apply it with `sqlite3 app.db .read`.\nconst VIEW: &str = \"\\\nCREATE VIEW due_this_week (id, title, due) AS\nSELECT id, title, due\nFROM tasks\nWHERE done = 0;\n-- add the date condition with date('now') and date('now', '+7 days')\";\n\nfn main() {\n    println!(\"{VIEW}\");\n    println!(\"sqlite3 app.db \\\"SELECT * FROM due_this_week ORDER BY due\\\"\");\n    println!(\"sqlite3 app.db \\\"EXPLAIN QUERY PLAN SELECT * FROM due_this_week\\\"\");\n}\n",
+    "task": "Complete `due_this_week` in `practiceCode` so it returns open tasks due within the next seven days, apply it with `.read`, and check it in the terminal. Then write `migrations/004.sql` that rebuilds `tasks` with `done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))` and keeps the view working, using the order from the example.",
+    "success": "`SELECT * FROM due_this_week` shows the right tasks before and after migration 004, the migration runs in one transaction, and `SELECT sql FROM sqlite_schema WHERE type = 'view'` still lists the view with its named columns.",
+    "question": "What does a view store?",
+    "answers": [
+      "A copy of the rows its query returned when the view was created",
+      "The SELECT statement; each query on the view runs it against the current rows",
+      "An index on the columns the view selects",
+      "A cached result that SQLite refreshes after every write"
+    ],
+    "correctAnswer": 1,
+    "feedback": "A view is a named SELECT. It holds no rows, so it never goes stale, and queries on it use the indexes of the tables it reads.",
+    "recall": [
+      {
+        "question": "Why name a view's columns, as in `CREATE VIEW open_tasks (id, title) AS …`?",
+        "answer": "Without the list, the columns take the names of the selected expressions. A later `RENAME COLUMN title TO name` on the table rewrites the view's SELECT, and the view's column would become `name`. With the list, the view keeps `title`."
+      },
+      {
+        "question": "A migration rebuilds `notes`, and the view `active_notes` reads it. Where do the view statements go?",
+        "code": "BEGIN IMMEDIATE;\nCREATE TABLE notes_v2 (…);\nINSERT INTO notes_v2 SELECT … FROM notes;\nDROP TABLE notes;\nALTER TABLE notes_v2 RENAME TO notes;\nCOMMIT;",
+        "answer": "`DROP VIEW active_notes` right after `BEGIN IMMEDIATE`, before the table is dropped, and `CREATE VIEW active_notes …` after the rename, before `COMMIT`. Some SQLite builds refuse the rename while a view points at the dropped table."
+      }
+    ]
+  },
+  "depth": {
+    "misconception": "“A view is a saved table, so it can get out of date and needs refreshing.”",
+    "correction": "A view stores only its SELECT. Every query on it reads the current rows of the tables underneath, through their indexes.",
+    "traceSteps": [
+      {
+        "title": "Define",
+        "detail": "`CREATE VIEW open_tasks (id, title) AS SELECT … WHERE done = 0` stores the query and its column names, and checks nothing yet."
+      },
+      {
+        "title": "Query",
+        "detail": "`SELECT * FROM open_tasks WHERE title = ?1` runs the stored SELECT with your filter and can search the table's index."
+      },
+      {
+        "title": "Migrate",
+        "detail": "A rebuild drops the view first and creates it again after the rename, inside the same transaction."
+      }
+    ],
+    "transferChallenge": "Turn the report query from the LEFT JOIN lab into a view `project_overview` without the date parameter, keep `overdue` out of it, and show how a screen adds the date condition when it selects from the view.",
+    "connections": [
+      {
+        "direction": "previous",
+        "title": "Running Totals and Rankings with Window Functions",
+        "concept": "OVER, PARTITION BY, frames and rank()"
+      },
+      {
+        "direction": "previous",
+        "title": "Migrate v1 to v2 Without Losing Rows",
+        "concept": "Table rebuild in one transaction"
+      },
+      {
+        "direction": "next",
+        "title": "Triggers for updated_at and an Audit Trail",
+        "concept": "AFTER UPDATE OF, WHEN, OLD and NEW"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "title": "CREATE VIEW",
+      "url": "https://www.sqlite.org/lang_createview.html"
+    },
+    {
+      "title": "ALTER TABLE and other schema changes",
+      "url": "https://www.sqlite.org/lang_altertable.html"
+    }
+  ],
+  "illustration": {
+    "path": "media/sqlite-views.png",
+    "alt": "Diagram for Name a Query with a View: a Rust code example flows to the lesson rule and the key observation.",
+    "caption": "A rebuild migration for `tasks` that drops the view reading it before the rebuild and creates it again after the rename, checked step by step in Rust."
+  },
+  "contentDigest": "5155e9c526b48e8435ce9e0b116e619f7a1058b81f604f2ea51303e87f01c551"
+}

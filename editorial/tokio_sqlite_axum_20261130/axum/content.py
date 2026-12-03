@@ -1,4 +1,4 @@
-"""Authored text of the Axum course. author.py turns it into the course tree.
+"""Authored text of the Axum course (1.1.0). author.py turns it into the course tree.
 
 Every Cargo lesson repeats the same device-profile paragraph so a learner who
 opens any lab sees what runs on the phone and what is desktop-only.
@@ -40,7 +40,7 @@ GRADING = (
 
 DOCS = {"title": "axum 0.8.9 documentation", "url": "https://docs.rs/axum/0.8.9/axum/"}
 
-LESSONS = [
+_LESSONS_1_0 = [
     {
         "id": "axum-router-oneshot",
         "unit": "axum-routing",
@@ -579,15 +579,547 @@ LESSONS = [
     },
 ]
 
+WHY_PRACTICE = (
+    "// DESKTOP ONLY: the exact Axum server measured on 1 December 2026.\n"
+    "// Cargo.toml: axum = \"0.8\" (resolved to 0.8.9), serde_json = \"1.0.154\",\n"
+    "// tokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"net\"] }\n"
+    "// cargo build --release, start target/release/rust-axum, then in a second\n"
+    "// terminal: ab -n 20000 -c 50 http://127.0.0.1:3001/api/hello\n"
+    "use axum::{routing::get, Json, Router};\n"
+    "use serde_json::{json, Value};\n"
+    "\n"
+    "async fn hello() -> Json<Value> {\n"
+    "    Json(json!({ \"message\": \"hello\" }))\n"
+    "}\n"
+    "\n"
+    "#[tokio::main]\n"
+    "async fn main() {\n"
+    "    let app = Router::new().route(\"/api/hello\", get(hello));\n"
+    "    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3001\").await.unwrap();\n"
+    "    axum::serve(listener, app).await.unwrap();\n"
+    "}\n"
+)
+
+_LESSONS_1_1 = [
+    {
+        "id": "axum-why-axum",
+        "unit": "axum-start",
+        "kind": "planned",
+        "title": "Why Axum",
+        "concept": "A typed Rust HTTP library on Hyper and Tower, next to Next.js, Express and Actix Web",
+        "minutes": 20,
+        "summary": "See what Axum is and what it is not: a Rust backend library on Hyper and Tower, compared with Next.js, Express and Actix Web, with one measured endpoint and an honest list of cases where Node.js is the better start.",
+        "rule": "Choose by the job: Axum for typed, lean HTTP services in Rust; Next.js when the product is a React web app; Express when a thin Node.js API and the npm ecosystem matter most.",
+        "explanation": [
+            "Axum is a library for building HTTP services in Rust, maintained by the Tokio project. It is not a platform: you write `main`, pick the runtime and decide what runs. Three crates do the heavy lifting underneath. Hyper implements HTTP/1 and HTTP/2, Tokio runs the asynchronous tasks, and Tower defines `Service`, an asynchronous function from a request to a response, and `Layer`, a wrapper that turns one service into another. Axum adds routing, extractors and response conversion on top, and its crate forbids `unsafe` code in its own source.",
+            "Axum and Next.js do different jobs. Next.js is a React framework: pages and layouts are React components rendered on the server or at build time and hydrated in the browser, with bundling, file-based routing, image optimisation and caching built in. Route handlers such as `app/api/hello/route.ts` let a Next.js app expose JSON endpoints, but they are a side door of a UI framework. Axum renders no React, ships no bundler and has no opinion about the front end. Many teams use both: Next.js for the web interface, and an Axum service behind it for the API, background jobs or data-heavy work.",
+            "Express is Axum's closest JavaScript relative: a small Node.js library in which middleware is `(req, res, next)` and handlers write to `res`. It is dynamically typed, so checking `req.params` and `req.body` is your code's or a validation library's job, and a mistake shows up when the request arrives. Express 5 passes rejected promises from async handlers to the error middleware. Your JavaScript runs on one thread per Node.js process, so you scale with more processes. Actix Web is Axum's closest Rust peer: mature and very fast, with the same extractor idea (`web::Path`, `web::Json`, `web::Data`) and optional route macros such as `#[get(\"/\")]`. It runs on Tokio through its own actix-rt runtime and defines its own `Service` and middleware traits, so Tower middleware needs an adapter there.",
+            "Tower is the reason Axum's middleware story is strong. Every `Router`, handler and middleware is a Tower `Service`, so anything written for Tower wraps it: timeouts, concurrency and rate limits, load shedding, retries, and tower-http's CORS, tracing, compression and request-id layers. tonic, the gRPC library, is built on Hyper and Tower as well, so one stack can serve REST and gRPC side by side. `ServiceExt::oneshot`, which this course uses to call a Router without a socket, is a Tower method: middleware is tested exactly like a handler, in memory.",
+            "A handler is an ordinary `async fn`. Its arguments state what it needs, such as `Path<u32>`, `State<Db>`, `HeaderMap` or a `String` body, and its return type states how it answers. Axum implements its `Handler` trait for functions whose arguments are all extractors and whose return value implements `IntoResponse`, so a body extractor in the wrong position or a return value that is not a response is a compile error, not a runtime surprise. Validation follows the types: send /api/tasks/seven to a `Path<u32>` route and Axum answers 400 before your code runs. The compiler messages for a broken handler can be long; Axum's `#[debug_handler]` attribute, behind the `macros` feature on desktop, shortens them.",
+            "One measured comparison. On 1 December 2026 the same endpoint, GET /api/hello answering {\"message\":\"hello\"}, was served on one Mac (Apple M4, macOS 27.2) by Axum 0.8.9 on Tokio 1.54.1 with the multi-threaded runtime, by Express 5.3.0 on Node.js 22.13.1, and by Next.js 15.5.29 with `next start`. ApacheBench sent 20,000 requests, 50 at a time, without keep-alive, and the numbers are from the second, warm run. Requests per second: Axum 21,176, Express 10,794, Next.js 1,845. Mean and p99 latency: 2.4 and 13 ms, 4.6 and 13 ms, 27.1 and 144 ms. Idle memory (RSS): 2.9 MB, 57.6 MB and 179.9 MB; peak under load: 3.1 MB, 94.8 MB and 287.6 MB. CPU time for the 20,000 requests: 0.68 s, 2.15 s and 9.42 s. Median cold start, from launching the process to the first answered request: 6.6 ms, 166 ms and 794 ms. What you deploy: a 1.6 MiB release binary, 3.8 MiB of node_modules for Express, and for Next.js about 323 MiB: 321 MiB of production node_modules (124 MiB of it the native SWC compiler) plus a 1.4 MiB .next build, not counting its build cache.",
+            "Read those numbers as runtime cost, not as a verdict. Next.js is a full-stack React framework, and this test used none of its page rendering, caching or static generation; it measured what its server costs for one tiny JSON route. Express ran as a single Node.js process; a cluster of processes would raise its throughput along with its memory. Each server was measured once, on one machine, over loopback and without keep-alive, so connection setup is part of every request. A real API spends much of its time waiting for a database or another service, and then the framework's share of the latency shrinks. What does carry over is the shape: a Rust service starts in milliseconds, idles in a few megabytes and spends less CPU per request, which matters for scale-to-zero hosting, small containers, many small services and shared machines.",
+            "When Next.js or Node.js is the better choice: choose Next.js when the product is a web interface, with React pages rendered on the server for search engines, a React design system and a team that already writes TypeScript. Choose Node.js with Express or a similar library when the API is thin glue in front of a database or services whose official SDKs are JavaScript, when sharing types and code with the front end matters, or when the team must ship this week and nobody writes Rust. Choose Axum when each request does real work, when the service must stay fast and small under load or runs as many instances, when it belongs to a Rust codebase, and when you want the compiler to check the request contract. Rust's costs are real too: longer builds, a steeper learning curve and a smaller web ecosystem than npm.",
+            "How this course runs Axum: on the phone, in memory. Every request goes through `oneshot` on a current-thread Tokio runtime, and no socket is opened. The device profile leaves out the `json` and `query` features and serde derive, so the labs build JSON by hand and parse raw query strings, which also shows what those features do for you. The lesson From In-Memory Router to a Desktop Server serves the same kind of `app()` over TCP. This lesson's practice code is the exact Axum server that was measured; it is desktop only.",
+        ],
+        "exampleCaption": "The benchmark endpoint served in memory on the phone: plain async functions answer 200, and Path<u32> rejects seven with 400 before the handler runs.",
+        "practiceCode": WHY_PRACTICE,
+        "task": "Read the measurements and the caveats. Then decide which tool you would start each of these with, and write one reason each: a marketing site with a blog and a signup form; an API that validates and resizes 5,000 uploaded images a minute; a weekend prototype in front of a hosted database. On a desktop you can rebuild the measured server from the practice code and repeat the ApacheBench command.",
+        "success": "You can say what each number measures and what it does not, explain why Tower middleware and typed extractors matter, and name a project where Next.js or Express is the better start.",
+        "question": "In the measurement, Next.js served 1,845 requests per second and Axum 21,176. What does that show?",
+        "answers": [
+            "Next.js renders React pages about eleven times slower than Axum renders them",
+            "For one tiny JSON route on that Mac, the Next.js server spent far more CPU and memory per request; it says nothing about page rendering or a database-bound API",
+            "Any app moved from Next.js to Axum becomes about eleven times faster",
+        ],
+        "correctAnswer": 1,
+        "feedback": "The test isolates the runtime cost of one JSON route. Next.js's real work, rendering React, was not measured, and an API that waits on a database would narrow the gap.",
+        "recall": [
+            {
+                "question": "Why can a Tower layer such as a timeout or tower-http's CORS layer wrap an Axum Router directly, but not an Actix Web app?",
+                "answer": "Axum's Router, handlers and middleware are all Tower `Service`s, so any Tower `Layer` wraps them. Actix Web defines its own `Service` and middleware traits on its actix-rt runtime, so a Tower layer needs an adapter there.",
+            },
+            {
+                "question": "A team needs server-rendered React pages for search engines, plus one contact-form endpoint. Why is Next.js the better start than Axum?",
+                "answer": "The main job is a React web interface: Next.js renders the pages on the server, bundles the client code and has route handlers for a small endpoint. Axum renders no React; it fits behind such a front end when the API itself is heavy or performance-critical.",
+            },
+        ],
+        "misconception": "Axum is a faster replacement for Next.js.",
+        "correction": "Next.js is a React framework for web interfaces; Axum is a Rust HTTP library for backend services. They solve different problems and are often used together, Axum behind a Next.js front end.",
+        "traceSteps": [
+            ("Connection", "Hyper parses the HTTP request, and a Tokio task drives the connection."),
+            ("Tower and routing", "Layers wrap the Router; the Router matches path and method, and extractors parse or reject the request."),
+            ("Handler", "Your async fn runs with typed values and returns a value that implements `IntoResponse`."),
+        ],
+        "transferChallenge": "Pick a service you know, from a hobby project or from work, and write one paragraph each on how it would look as a Next.js route handler, an Express app and an Axum service: where validation lives, how you would test it, and what it would cost to keep running while idle.",
+        "resources": [
+            DOCS,
+            {"title": "Tower: Service and Layer", "url": "https://docs.rs/tower/0.5.2/tower/"},
+            {"title": "Next.js route handlers", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route"},
+            {"title": "Express 5 migration guide", "url": "https://expressjs.com/en/guide/migrating-5.html"},
+            {"title": "Actix Web documentation", "url": "https://actix.rs/docs/"},
+        ],
+    },
+    {
+        "id": "axum-nest-merge",
+        "unit": "axum-routing",
+        "kind": "cargo",
+        "title": "Nested Routers, merge and API Prefixes",
+        "concept": "nest mounts a router under a prefix; merge joins routers at the same level",
+        "minutes": 25,
+        "summary": "Split an app into small routers, mount the API under /api/v1 with `nest`, join routers with `merge`, and give each area its own fallback.",
+        "rule": "nest adds a prefix and strips it before the inner router matches; merge combines routes at the same level; the nearest fallback answers unknown paths.",
+        "explanation": [
+            "Large applications are built from small routers. `Router::merge(other)` copies another router's routes into this one at the same level: its /health stays /health. `Router::nest(\"/api/v1\", api)` mounts a whole router under a prefix: its /tasks becomes /api/v1/tasks. Write nested routes relative to their mount point, so the same `task_routes()` could later be mounted under /api/v2 as well. Repeating the prefix inside the nested router, /api/v1/tasks under /api/v1, produces /api/v1/api/v1/tasks, a path nobody requests; that is this lab's wrong variant.",
+            "`nest` strips the prefix before the inner router sees the request. A handler that extracts `Uri` in `task_routes()` receives /7 for GET /api/v1/tasks/7, which keeps nested routers independent of where they are mounted. On desktop the `original-uri` feature, on by default, adds the `OriginalUri` extractor with the full path for logs and links; this profile leaves it off. A prefix may contain captures: under `nest(\"/users/{user}\", user_routes())` the inner handler extracts `Path<String>` for the user, and a nested route with its own capture takes a tuple such as `Path<(String, u32)>`, in prefix order.",
+            "Matching keeps its exact rules across a nest. A nested router's \"/\" route answers the bare prefix, so /api/v1/tasks reaches `list_tasks`, but /api/v1/tasks/ with a trailing slash is a different path and does not. In Axum 0.8 `nest(\"/\", ..)` panics with Nesting at the root is no longer supported; use `merge` for that. Merging two routers that register the same method on the same path panics with an overlapping-route message, and so does merging two routers that both have a fallback.",
+            "Fallbacks are scoped. A fallback set on the nested API router answers unknown paths under /api/v1, including paths inside its own nested routers such as /api/v1/tasks/7/notes, while the outer fallback answers everything else, such as /api/v2/tasks or /about. An API can then return its own 404 body (often JSON on desktop) while the website keeps its own page. A wrong method is not a fallback case: POST /api/v1/tasks matched a path, so the method router answers 405 with an `allow` header. `Router::method_not_allowed_fallback` replaces that 405 body for a whole router and keeps the `allow` header.",
+            LOCAL_PROFILE,
+            terminal("fallback"),
+            GRADING,
+        ],
+        "exampleCaption": "nest strips the /v2 prefix before the inner handler sees the path, merge keeps /admin/ping unchanged, and /items without the prefix is 404.",
+        "task": "Implement `api()`: nest `task_routes()` under /tasks and `user_routes()` under /users/{user}, with `api_not_found` as its fallback. Then mount it in `app()` with `.nest(\"/api/v1\", api())`. Run until `axum-nest-merge: all checks passed` appears, then run `cargo test`.",
+        "success": "All nine checks pass: handlers see the path below their prefix, the user capture reaches the nested handler, each area answers its own 404 text, and both unit tests pass.",
+        "question": "`task_routes()` has `.route(\"/{id}\", get(show))` and is mounted with `.nest(\"/api/v1/tasks\", task_routes())`. Which path does the handler's `Uri` extractor see for GET /api/v1/tasks/7?",
+        "answers": ["/api/v1/tasks/7", "/7", "/tasks/7"],
+        "correctAnswer": 1,
+        "feedback": "`nest` strips the prefix before the inner router matches, so handlers see the path relative to their mount point. The full path needs `OriginalUri`, a default desktop feature.",
+        "recall": [
+            {
+                "question": "health_routes() registers /health. What is the difference between `.merge(health_routes())` and `.nest(\"/health\", health_routes())`?",
+                "answer": "merge copies the routes at the same level, so the path stays /health. nest adds the prefix, so the route becomes /health/health, and its handler sees /health after the prefix is stripped.",
+            },
+            {
+                "question": "The API router nested at /api/v1 has its own fallback, and the app has another. Which one answers GET /api/v1/projects, and which GET /api/v2/tasks?",
+                "answer": "/api/v1/projects is under the nested API, so the API's fallback answers it. /api/v2/tasks matches no nest prefix, so the app's own fallback answers.",
+            },
+        ],
+        "misconception": "A nested router must spell out its full path, including the prefix it is mounted under.",
+        "correction": "Nested routes are written relative to their mount point; `nest` adds the prefix and strips it again before the inner router matches.",
+        "traceSteps": [
+            ("Prefix", "/api/v1/tasks/7 matches the /api/v1 nest, so the API router sees /tasks/7."),
+            ("Inner match", "The /tasks nest strips again; `task_routes()` matches /{id} and `Path<u32>` parses 7."),
+            ("Fallbacks", "Unknown paths under /api/v1 reach `api_not_found`; everything else reaches `page_not_found`."),
+        ],
+        "transferChallenge": "Add an `api_v2()` that reuses `task_routes()` but has different user routes, mount it under /api/v2, and write a test proving that /api/v1 and /api/v2 answer the same task while their fallbacks stay separate.",
+        "resources": [DOCS, {"title": "Router::nest", "url": "https://docs.rs/axum/0.8.9/axum/struct.Router.html#method.nest"}],
+    },
+    {
+        "id": "axum-raw-query",
+        "unit": "axum-extractors",
+        "kind": "cargo",
+        "title": "Parse and Validate a Raw Query",
+        "concept": "RawQuery, key=value pairs, percent-decoding and a 400 for every bad input",
+        "minutes": 30,
+        "summary": "Turn the raw query string into a typed filter by hand: decode `+` and `%XX`, reject unknown and repeated keys, validate every value and answer 400 with a precise message.",
+        "rule": "Parse the whole query into one typed value before using any of it; unknown, repeated, undecodable or out-of-range parameters are a 400 that names the problem.",
+        "explanation": [
+            "The query is the part of the request target after `?`. Axum's `RawQuery` extractor hands it over undecoded as `Option<String>`: None when there is no `?`, and an empty string for a bare `?`. It reads only the request head and never rejects. Splitting is your code: pieces are separated by `&`, each piece is `key=value` split at the first `=`, and empty pieces such as the one after a trailing `&` are skipped. The order of pieces carries no meaning, so ?limit=1&status=done and ?status=done&limit=1 must produce the same filter.",
+            "Keys and values are percent-encoded. `%XX` is one byte written in hexadecimal, and in the form encoding used by query strings `+` stands for a space. A title such as café arrives as caf%C3%A9: two bytes that together are the UTF-8 encoding of é. Decode into bytes first and build the `String` at the end, so a broken escape such as %ZZ, or bytes that are not UTF-8 such as %FF, become a 400 instead of garbage. Decode keys as well: st%61tus is the key status.",
+            "Decide the policy for surprises explicitly. This lab is strict. An unknown key is a 400, so a client's typo, colour instead of status, is reported instead of silently ignored. A repeated key is a 400 because it is ambiguous: keeping the last value would let ?status=open&status=done mean done, which is this lab's wrong variant. Every valid parameter has a default (limit 10), a range (1 to 20) and an error message that tells the client exactly what to fix.",
+            "On desktop you would write `Query<Filter>` with `#[derive(Deserialize)]`, using Axum's `query` feature. Checked on desktop with Axum 0.8.9 while this lesson was written: it decodes `+` and `%XX`, answers 400 for a repeated field (duplicate field) and for a value that does not fit the type, but it ignores unknown keys unless the struct has `#[serde(deny_unknown_fields)]`. Range checks such as 1 to 20 remain your code either way.",
+            LOCAL_PROFILE,
+            terminal("repeated"),
+            GRADING,
+        ],
+        "exampleCaption": "RawQuery hands over the undecoded text after the question mark, or None without one; splitting it into key and value pairs is your code.",
+        "task": "Implement `parse_filter`: skip empty pieces, split each at the first `=`, decode key and value with `decode`, reject repeated and unknown keys, and validate status (open or done), q (not blank, lowercased) and limit (1 to 20, default 10) with the messages in the checks. Then implement `search`: map a parse error to 400, and join at most `limit` matching titles with \", \", or answer `no matching tasks`. Run until `axum-raw-query: all checks passed`.",
+        "success": "All seventeen requests answer as listed, including the decoded café, the trailing `&` and every 400 message, and the three unit tests pass.",
+        "question": "A client sends GET /tasks?status=open&status=done. What does this lab's contract answer?",
+        "answers": [
+            "200 with the done tasks, because the last value wins",
+            "400 with repeated parameter status",
+            "200 with all tasks, because the two values cancel out",
+        ],
+        "correctAnswer": 1,
+        "feedback": "A repeated key is ambiguous, so the contract rejects it with 400. Silently keeping the first or the last value would hide a client bug.",
+        "recall": [
+            {
+                "question": "Why does `decode` collect bytes and build the `String` only at the end, instead of turning each `%XX` into a `char`?",
+                "answer": "One character can take several escaped bytes: é is %C3%A9. Only the complete byte sequence can be checked as UTF-8, and `String::from_utf8` rejects invalid bytes such as %FF, which the handler turns into a 400.",
+                "code": "assert_eq!(decode(\"caf%C3%A9\"), Some(\"café\".to_owned()));\nassert_eq!(decode(\"%FF\"), None);",
+            },
+            {
+                "question": "On desktop, how does `Query<Filter>` with a derived `Deserialize` treat ?colour=red, and how do you make it strict?",
+                "answer": "It ignores the unknown key and uses the defaults, so the typo goes unnoticed. Add `#[serde(deny_unknown_fields)]` to the struct to answer 400 instead; range checks such as 1 to 20 still need your own code.",
+            },
+        ],
+        "misconception": "Query parameters can be read one at a time with a lookup, and anything nobody asked for can be ignored.",
+        "correction": "Parse the whole query once into a typed value, decode every piece, and decide explicitly what unknown, repeated and malformed parameters mean; here each one is a 400.",
+        "traceSteps": [
+            ("Split", "The raw text is split on `&`; empty pieces are skipped and each piece splits at its first `=`."),
+            ("Decode", "`+` becomes a space and `%XX` a byte; the bytes must form valid UTF-8."),
+            ("Validate", "Known keys get typed, ranged values; an unknown or repeated key stops with 400 and a message."),
+        ],
+        "transferChallenge": "Add a `sort` parameter that accepts title or -title. Write the failing check first, and decide whether ?sort= with an empty value is a 400 or the default.",
+        "resources": [DOCS, {"title": "RawQuery", "url": "https://docs.rs/axum/0.8.9/axum/extract/struct.RawQuery.html"}, {"title": "URL Standard: application/x-www-form-urlencoded", "url": "https://url.spec.whatwg.org/#application/x-www-form-urlencoded"}],
+    },
+    {
+        "id": "axum-custom-extractor",
+        "unit": "axum-extractors",
+        "kind": "cargo",
+        "title": "Your Own Extractor with FromRequestParts",
+        "concept": "Implement FromRequestParts once; every handler that takes the type is protected",
+        "minutes": 30,
+        "summary": "Write a `Caller` extractor that reads a bearer key, looks it up in router state and rejects with 401 or 400 before any handler runs, plus an optional form for routes that also serve guests.",
+        "rule": "Put request checks that many handlers share into an extractor: its rejection is the response, and a handler that takes the type cannot run without it.",
+        "explanation": [
+            "Every extractor you have used implements one of two traits. `FromRequestParts<S>` reads the request head (method, URI, headers and extensions) plus the router state `S`; `FromRequest<S>` may also consume the body. Implementing `FromRequestParts` for your own type makes it a handler argument like `Path`. The trait has an associated `Rejection` type that implements `IntoResponse`, and an async method `from_request_parts(parts, state)` that returns `Result<Self, Self::Rejection>`. In Axum 0.8 it is a native async fn in the trait; the `#[async_trait]` attribute that 0.7 needed is gone.",
+            "The lab's `Caller` reads `authorization: Bearer KEY`. The scheme name is case-insensitive under RFC 9110, so bearer and BEARER work as well. The key is looked up in `AppState`; because the impl is for `FromRequestParts<AppState>`, the state arrives as an argument, with no global variables. The rejection is a small enum. No header is 401 with `www-authenticate: Bearer`, which tells the client which scheme to use; a header of the wrong shape is 400; an unknown key is 401 again. A handler that takes `caller: Caller` cannot run for an anonymous request, and nobody can forget the check in one of twenty handlers. The keys are teaching constants; a real service keeps only hashes of its keys, outside the source code, and looks up the hash.",
+            "Extractors run in argument order, before the handler body. `remove_task(caller: Caller, Path(id): Path<u32>)` checks the key first, so DELETE /tasks/abc without a key is 401, not a 400 about the id, and an anonymous client learns nothing about your routes. Authorization that depends on who the caller is, such as admins only, stays in the handler and answers 403 Forbidden: known, but not allowed.",
+            "`Option<Caller>` is for routes that also serve guests. In Axum 0.8 `Option<T>` needs its own impl, `OptionalFromRequestParts`, and that impl decides what is optional. Here no header at all is `None`, while a malformed or unknown key is still rejected. Turning every error into `None`, as Axum 0.7's `Option` did, would let a typo or a revoked key quietly become a guest; that is this lab's wrong variant. Compared with the `route_layer` guard in the middleware lesson, an extractor protects per handler and hands the handler a typed identity, while a middleware protects a group of routes and can pass data only through request extensions.",
+            LOCAL_PROFILE,
+            terminal("optional"),
+            GRADING,
+        ],
+        "exampleCaption": "A ClientName extractor reads x-client: a request with the header reaches the handler, and one without it is answered 400 by the rejection.",
+        "task": "Implement `IntoResponse for AuthError` (401 with `www-authenticate: Bearer` for Missing and Unknown, 400 for Malformed, with the messages in the checks), `identify` (no header is `Ok(None)`; the scheme is bearer in any letter case; the trimmed key must not be empty; an unknown key is an error) and both extractor impls: `FromRequestParts` turns `None` into Missing, and `OptionalFromRequestParts` passes `identify` through. Run until `axum-custom-extractor: all checks passed`.",
+        "success": "Eleven requests answer as listed, every 401 carries the Bearer challenge, an unknown key is refused on /hello as well, and the three unit tests pass.",
+        "question": "`remove_task(caller: Caller, Path(id): Path<u32>)` receives DELETE /tasks/abc without an authorization header. What is the response?",
+        "answers": [
+            "400, because abc is not a number",
+            "401 missing API key, because the Caller extractor runs first",
+            "403 only admins may delete task abc",
+        ],
+        "correctAnswer": 1,
+        "feedback": "Extractors run in argument order. `Caller` rejects the anonymous request before `Path` tries to parse abc, so the client gets 401.",
+        "recall": [
+            {
+                "question": "What does Axum 0.8 require for a handler argument `Option<Caller>`, and what does the lab's impl do with an unknown key?",
+                "answer": "`Caller` must implement `OptionalFromRequestParts`. The lab returns `Ok(None)` only when there is no authorization header at all; a malformed or unknown key is still an error, so a bad key never becomes a guest.",
+            },
+            {
+                "question": "Why does the 401 response carry `www-authenticate: Bearer`, while the 403 for a non-admin does not?",
+                "answer": "401 means the request lacks valid credentials, and HTTP requires such a response to name the scheme in `www-authenticate`. 403 means the caller is known but not allowed, so sending credentials again would not change the answer.",
+            },
+        ],
+        "misconception": "Authentication has to be checked by hand at the top of every handler.",
+        "correction": "An extractor such as `Caller` performs the check once, rejects before the handler body, and gives the handler a typed identity.",
+        "traceSteps": [
+            ("Head only", "`from_request_parts` gets the request parts and the `AppState`, never the body."),
+            ("Decide", "No header, a wrong scheme or an unknown key becomes an `AuthError`; a known key becomes a `Caller`."),
+            ("Respond or run", "The rejection's `IntoResponse` answers 401 or 400; otherwise the handler runs with the caller."),
+        ],
+        "transferChallenge": "Add an `Admin` extractor that wraps `Caller` and rejects non-admins with 403, use it in `remove_task`, and compare that design with the `if !caller.admin` check inside the handler.",
+        "resources": [DOCS, {"title": "FromRequestParts", "url": "https://docs.rs/axum/0.8.9/axum/extract/trait.FromRequestParts.html"}, {"title": "RFC 9110: 401 Unauthorized", "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-401-unauthorized"}],
+    },
+    {
+        "id": "axum-body-limit",
+        "unit": "axum-extractors",
+        "kind": "cargo",
+        "title": "Body Size Limits and 413",
+        "concept": "DefaultBodyLimit for buffering extractors, an explicit limit for raw bodies",
+        "minutes": 25,
+        "summary": "Bound request bodies with `DefaultBodyLimit`: a router-wide limit, tighter and looser limits on single routes, and an explicit `to_bytes` limit where a handler reads the raw request.",
+        "rule": "Every body a server buffers needs a limit: DefaultBodyLimit sets it for String and Bytes, the innermost setting wins, and raw Request or Body reads are bounded by hand.",
+        "explanation": [
+            "A body extractor reads the whole body into memory before your handler runs. Without a limit, one client could send gigabytes and exhaust the server's memory. Axum therefore limits the extractors that buffer a body, `String` and `Bytes` here and `Json` and `Form` on desktop, to 2 MiB (2,097,152 bytes) by default. Above the limit the extractor's rejection answers 413 with the text Failed to buffer the request body: length limit exceeded. RFC 9110 calls 413 Content Too Large; the http crate still prints its older name, Payload Too Large.",
+            "`DefaultBodyLimit::max(n)` is a layer that changes that limit. On the whole router it sets the default for every route; on one method router, as in `post(set_title).layer(DefaultBodyLimit::max(16))`, it applies to that route alone. The innermost setting wins, so a route can be tighter (16 bytes for a title) or looser (256 bytes for an import) than the router-wide 64. The limit is inclusive: 64 bytes pass and 65 are rejected. It counts the bytes actually read, not what a `content-length` header claims. `DefaultBodyLimit::disable()` removes the limit for a route that must accept large uploads, which then needs a bound of its own.",
+            "The limit is read only by the extractors that buffer the body. A handler that takes the whole `Request`, or the `Body` stream, receives an unlimited body: checked here, a 40-byte body passed through a `Body` extractor despite a 16-byte `DefaultBodyLimit`. Such a handler bounds the read itself with `axum::body::to_bytes(body, limit)`, which fails as soon as more than `limit` bytes arrive. In memory that is its only failure; on a server a dropped connection fails there too. Assuming that the router-wide layer covers the raw body is this lab's wrong variant: the 33-byte upload gets through.",
+            "On desktop, tower-http's `RequestBodyLimitLayer` complements this: it limits the body for every route, raw reads included, and rejects a request whose `content-length` already exceeds the limit before reading it. It belongs to the desktop profile. A reverse proxy in front of the service usually has a limit of its own; set yours anyway, because the service should not depend on how it is deployed.",
+            LOCAL_PROFILE,
+            terminal("raw"),
+            GRADING,
+        ],
+        "exampleCaption": "DefaultBodyLimit::max(8): an 8-byte body is echoed, and a 9-byte body is answered 413 before the handler runs.",
+        "task": "In `app()`, add `DefaultBodyLimit::max(NOTE_LIMIT)` as a router-wide layer and per-route layers of TITLE_LIMIT on /title and IMPORT_LIMIT on /import. In `upload`, read the raw body with `to_bytes(.., UPLOAD_LIMIT)`, which answers 413 `uploads are limited to 32 bytes` when it fails. Run until `axum-body-limit: all checks passed`.",
+        "success": "Bodies exactly at each limit are accepted and one byte more is 413, /import accepts more than the router-wide limit, the raw upload enforces its own 32 bytes, and the three unit tests pass.",
+        "question": "The router has `.layer(DefaultBodyLimit::max(64))`, and a handler takes `request: Request` and calls `to_bytes(request.into_body(), usize::MAX)`. What happens to a 5,000-byte body?",
+        "answers": [
+            "413, because the router-wide layer limits every body",
+            "It is read completely: DefaultBodyLimit applies to buffering extractors such as String, not to a raw Request",
+            "The program does not compile",
+        ],
+        "correctAnswer": 1,
+        "feedback": "DefaultBodyLimit configures String, Bytes and Json. A raw Request or Body is not limited by it, so the handler must pass a real limit to `to_bytes`.",
+        "recall": [
+            {
+                "question": "The router has `DefaultBodyLimit::max(64)`, and /import has `post(import).layer(DefaultBodyLimit::max(256))`. What happens to a 200-byte POST to /import, and to /notes?",
+                "answer": "/import accepts it: the innermost setting wins, so a route can raise the limit as well as lower it. /notes still uses the router-wide 64 bytes and answers 413.",
+            },
+            {
+                "question": "Why does the lab send exactly 64 and exactly 65 bytes to /notes?",
+                "answer": "Limits are a classic off-by-one boundary. The limit is inclusive, so 64 bytes must pass and 65 must fail; a far smaller and a far larger body would not show whether the boundary is right.",
+            },
+        ],
+        "misconception": "Axum limits every request body automatically, so handlers never have to think about size.",
+        "correction": "Only the buffering extractors are limited by default (2 MiB). Choose limits per route with DefaultBodyLimit, and bound raw Request or Body reads yourself with `to_bytes`.",
+        "traceSteps": [
+            ("Configure", "DefaultBodyLimit layers set 64 bytes for the router, 16 for /title and 256 for /import; the innermost wins."),
+            ("Extract", "`String` counts the bytes it reads and rejects the first byte over the limit with 413."),
+            ("Raw reads", "`upload` takes the `Request`, so it calls `to_bytes(body, 32)` and maps the error to its own 413."),
+        ],
+        "transferChallenge": "Add an /avatar route that accepts up to 4,096 bytes using `DefaultBodyLimit::disable()` plus its own `to_bytes` limit, and test 4,096 and 4,097 bytes.",
+        "resources": [DOCS, {"title": "DefaultBodyLimit", "url": "https://docs.rs/axum/0.8.9/axum/extract/struct.DefaultBodyLimit.html"}, {"title": "RFC 9110: 413 Content Too Large", "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-413-content-too-large"}],
+    },
+    {
+        "id": "axum-content-types",
+        "unit": "axum-responses",
+        "kind": "cargo",
+        "title": "Content Types, Accept, 415 and 406",
+        "concept": "Read content-type and accept from HeaderMap; answer in a format the client can use",
+        "minutes": 30,
+        "summary": "Accept a note only when it is declared as text/plain, otherwise 415, and return it as plain text, JSON or CSV depending on `accept`, otherwise 406, with `vary: accept` on every answer.",
+        "rule": "content-type describes the body that was sent; accept lists what the client can read back. Compare media types without parameters or case, refuse with 415 or 406, and send vary: accept when the answer depends on it.",
+        "explanation": [
+            "Two headers carry formats. `content-type` describes the body of the message it travels with: on a request, what the client sent; on a response, what the server sent. `accept`, on a request, lists the formats the client can read in the response. Both hold media types such as text/plain or application/json, optionally followed by parameters: `text/plain; charset=utf-8`. Media types are case-insensitive, so Text/Plain equals text/plain. Header names are case-insensitive too; `HeaderMap` stores them in lowercase, so `headers.get(header::CONTENT_TYPE)` finds a header the client sent as Content-Type.",
+            "`HeaderMap` is an extractor that gives the handler every request header. Compare the media type only: cut the value at the first `;`, then trim and lowercase it. Comparing the whole value with \"text/plain\" rejects a client that correctly sends `text/plain; charset=utf-8`; that is this lab's wrong variant. When the declared type is one the handler cannot process, answer 415 Unsupported Media Type. On desktop Axum's `Json` extractor does this for you. Checked with Axum 0.8.9: a JSON body declared as text/plain is 415, malformed JSON is 400, and JSON of the wrong shape is 422 Unprocessable Entity.",
+            "Content negotiation picks the response format from `accept`. This lab walks the items in the order the client listed them and serves the first one it can produce: text/plain, text/* or */* as plain text, application/json, and text/csv. No `accept` header means any format is fine. If no item fits, the answer is 406 Not Acceptable with a list of what is available. A complete implementation also sorts the items by their q-weight and treats q=0 as a refusal; this lab ignores weights to stay short, and the transfer challenge adds them. Each format has its own escaping. JSON escapes quotes and backslashes. CSV (RFC 4180) quotes a field that contains a comma, a quote or a line break, doubles the quotes inside it, and ends lines with CRLF.",
+            "Because the same URL now answers with different bodies, every answer from that route carries `vary: accept`. Caches in browsers and CDNs use it to keep one copy per accept value instead of serving CSV to a client that asked for JSON. Set `content-type` on each response yourself: a header array in the response tuple replaces the text/plain default that a `String` body would get.",
+            LOCAL_PROFILE,
+            terminal("accept"),
+            GRADING,
+        ],
+        "exampleCaption": "HeaderMap reads accept-language, and a header array sets content-type, cache-control and content-language on the response; Axum adds content-length.",
+        "task": "Implement `is_plain_text` (compare the `media_type` of content-type with text/plain), `negotiate` (no accept header is Text; otherwise the first listed item that maps to Text, Json or Csv; None if nothing fits) and the rest of `show`: 406 with the list of available types, or the note in the chosen format with its content type, built with `json_string` or `csv_field`, and `vary: accept` on every answer. Run until `axum-content-types: all checks passed`.",
+        "success": "Three text/plain variants are stored and the other two bodies get 415; GET answers text, JSON and CSV with exact bodies and content types, 406 and 404 as listed, always with `vary: accept`, and the three unit tests pass.",
+        "question": "A client sends `content-type: text/plain; charset=utf-8` with a note, and the handler checks `value == \"text/plain\"`. What goes wrong?",
+        "answers": [
+            "Nothing: HeaderMap removes parameters before the handler sees them",
+            "A correct client is refused with 415, because the comparison includes the parameter",
+            "The note is stored twice",
+        ],
+        "correctAnswer": 1,
+        "feedback": "Header values arrive exactly as sent. Compare only the media type, without parameters and letter case, so `text/plain; charset=utf-8` and Text/Plain are both accepted.",
+        "recall": [
+            {
+                "question": "What is the difference between 415 Unsupported Media Type and 406 Not Acceptable?",
+                "answer": "415 refuses the request body: its content-type is one the server cannot process. 406 refuses to answer: none of the formats listed in accept can be produced. One is about what the client sent, the other about what it wants back.",
+            },
+            {
+                "question": "Why does every response of GET /notes/{id} carry `vary: accept`?",
+                "answer": "The body depends on the accept header, so a cache must not reuse a JSON answer for a client that asked for CSV. `vary: accept` tells browsers and CDNs to keep one cached copy per accept value.",
+            },
+        ],
+        "misconception": "A header value can be compared as a plain string, and each URL has exactly one response format.",
+        "correction": "Media types are compared without parameters and case; one URL can serve several formats chosen by accept, and the response says so with vary.",
+        "traceSteps": [
+            ("Inbound", "`create` checks the media type of content-type and refuses anything but text/plain with 415."),
+            ("Negotiate", "`show` walks the accept list in order and takes the first format it can produce, or answers 406."),
+            ("Outbound", "The response sets content-type for that format and `vary: accept`, with JSON or CSV escaping applied."),
+        ],
+        "transferChallenge": "Teach `negotiate` q-weights: parse `;q=0.5` on each item, sort by weight while keeping the listed order for ties, treat q=0 as excluded, and test `text/csv;q=0, application/json`.",
+        "resources": [DOCS, {"title": "RFC 9110: Content Negotiation", "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-content-negotiation"}, {"title": "RFC 4180: CSV", "url": "https://www.rfc-editor.org/rfc/rfc4180"}],
+    },
+    {
+        "id": "axum-crud-store",
+        "unit": "axum-api",
+        "kind": "cargo",
+        "title": "Lab: A CRUD Store with 201, 204, 404 and 409",
+        "concept": "Server-assigned ids, a location header, PUT and DELETE semantics under one lock",
+        "minutes": 40,
+        "summary": "Build a complete notes resource: POST creates with a server-assigned id and a location header, GET lists and reads, PUT renames, DELETE removes, with 400, 404 and 409 exactly where the contract says.",
+        "rule": "The server owns the ids and never reuses one; every write validates, checks conflicts and changes the map under one lock, and a refused write changes nothing.",
+        "explanation": [
+            "In the task service lab the client chose the id in the path. Here the server assigns it: POST /notes with a title in the body creates note 1, then note 2, and so on. The answer is 201 Created with a `location: /notes/1` header, the URL of the new resource, and the id in the body. Ids come from a counter in the store, `last_id`, not from the number of notes. After note 1 is deleted the store holds one note, so an id computed as count plus one would be 2 again, and the next create would overwrite a different note. That bug is this lab's wrong variant; a counter never goes back.",
+            "The rest of the resource follows the HTTP methods. GET /notes lists the notes in id order, one `ID: TITLE` per line, and a `BTreeMap` keeps them sorted. GET /notes/{id} answers 200 or 404. PUT /notes/{id} replaces the title of an existing note and answers 200; PUT is idempotent, so sending the same PUT twice leaves the same state and gets the same answer. This lab's PUT only updates, while the worked example shows a PUT that also creates at a key the client chose. DELETE answers 204 No Content when the note existed and 404 when it did not, so a repeated DELETE is 404: the state is the same, and the answer tells the client nothing was removed this time. PATCH is not routed and gets 405.",
+            "Titles are unique, so creating a note, or renaming one, with a title that another note already has is 409 Conflict; renaming a note to its own title is not a conflict. Validation order is part of the contract: a blank body is 400 before the id is looked up. One error enum maps Blank, NotFound and Duplicate to 400, 404 and 409 in a single `IntoResponse` impl, as in the error lesson. Each write holds one `MutexGuard` for the whole check and change, so two clients cannot both pass the uniqueness check and store the same title. A refused write returns before it touches the map, and the final assertions check that two notes remain and three ids were issued.",
+            LOCAL_PROFILE,
+            terminal("reused"),
+            GRADING,
+        ],
+        "exampleCaption": "PUT at a client-chosen key answers 201 when it creates and 204 when it replaces; DELETE answers 204 once and then 404.",
+        "task": "Implement `create` (clean the title; 409 if another note has it; take the next id from `last_id`; insert; answer 201 with `location: /notes/ID` and the id), `update` (400 blank, 404 unknown id, 409 when another note has the title, else replace and answer `updated note ID`) and `remove` (204 or 404). Keep each check and change under one lock. Run until `axum-crud-store: all checks passed`, then run `cargo test reused`.",
+        "success": "The sixteen-step script passes, including id 3 for the note created after note 1 was deleted; the store ends with notes 2 and 3 and three issued ids, and the three unit tests pass.",
+        "question": "Notes 1 and 2 exist. Note 1 is deleted, and then POST /notes creates a new note. Which id must it get?",
+        "answers": [
+            "1, the smallest free id",
+            "2, the number of notes plus one",
+            "3, the next value of the counter",
+        ],
+        "correctAnswer": 2,
+        "feedback": "Ids are never reused. Reusing 1 would confuse clients that still hold the old note, and count plus one, 2, would even collide with an existing note.",
+        "recall": [
+            {
+                "question": "Why does POST /notes answer 201 with a `location` header, while PUT /notes/2 answers 200 without one?",
+                "answer": "POST created a new resource at a URL the server chose, so `location` tells the client where it is. PUT addressed an existing URL the client already knows, and 200 with a short body confirms the replacement.",
+            },
+            {
+                "question": "Note 2 is titled call Bob. Why does PUT /notes/2 with call Bob answer 200, while PUT /notes/1 with call Bob answers 409?",
+                "answer": "Titles are unique. Renaming note 2 to its own title is no conflict, and PUT stays idempotent. Giving note 1 that title would create a duplicate, so it is refused with 409 and nothing changes.",
+            },
+        ],
+        "misconception": "An id can be computed from the current number of items, and a repeated DELETE should report success again.",
+        "correction": "A counter that never goes back assigns the ids; a repeated DELETE leaves the same state but answers 404, because nothing was removed this time.",
+        "traceSteps": [
+            ("Create", "Validate, then under one lock refuse a taken title, increment `last_id`, insert and answer 201 with location."),
+            ("Change", "PUT checks existence and uniqueness under the lock before replacing; DELETE answers 204 or 404."),
+            ("Prove", "Later reads and the final store show that refused writes changed nothing and no id was reused."),
+        ],
+        "transferChallenge": "Add optimistic locking: give each note a version, send it in an `etag` header, and make PUT answer 412 Precondition Failed when the client's `if-match` names an old version.",
+        "resources": [DOCS, {"title": "RFC 9110: Method Definitions", "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-method-definitions"}],
+    },
+    {
+        "id": "axum-pagination",
+        "unit": "axum-api",
+        "kind": "cargo",
+        "title": "Pagination: limit, offset and a next Link",
+        "concept": "Validate page parameters, clamp the slice, and link to the next page only when one exists",
+        "minutes": 30,
+        "summary": "Serve a long list in pages: validate `limit` and `offset`, clamp the slice so no request can panic, report `x-total-count`, and add a `link` header with rel=\"next\" only when more items follow.",
+        "rule": "Page parameters are untrusted numbers: bound the limit, clamp both ends of the slice to the total, and send a next link only when end < total.",
+        "explanation": [
+            "Returning every row of a large list in one response is slow for the server and for the client. Limit and offset pagination is the simplest scheme: `limit` is the page size and `offset` the number of items to skip, with defaults of 10 and 0 here. The limit has a maximum, 50, so a client cannot ask for a million rows at once; a limit of 0, 51, -1 or abc is a 400 that names the allowed range. The offset may be any whole number, and an offset past the end is not an error: it is an empty page, answered 200.",
+            "The slice must never panic. `tasks[offset..offset + limit]` panics when either end is past the length, and `offset + limit` can overflow, which panics in a debug build and wraps silently in a release build. Clamp instead: `start = offset.min(total)` and `end = start.saturating_add(limit).min(total)`. The parameters are parsed as `u32`, not `usize`. On wasm32, where the phone labs run, `usize` is 32 bits wide, while on a 64-bit desktop it is 64, so 4294967296 would parse on one and fail on the other; a fixed-width type gives the same contract on every target.",
+            "The response tells the client how to continue. `x-total-count` reports the total number of items; it is a widespread convention, not a standard header. The standard way to point to the next page is the `link` header of RFC 8288: `link: </tasks?limit=10&offset=20>; rel=\"next\"`. Send it only when more items follow, that is when end < total. Writing <= instead adds a link on a last page that ends exactly at the total, and a client that follows it fetches an empty page; that is this lab's wrong variant, and the check with limit 3 and offset 20 out of 23 tasks catches it. The final check follows next links from the first page and must see each of the 23 tasks exactly once.",
+            "Offsets have one known weakness: if an item is inserted or deleted between two requests, the next page skips or repeats an item. Cursor pagination fixes that by returning the last id seen and asking for the items after it, as in `?after=20`, which also lets a database use an index instead of skipping rows. The response shape stays the same: a page, a total and a next link.",
+            LOCAL_PROFILE,
+            terminal("next"),
+            GRADING,
+        ],
+        "exampleCaption": "Clamped bounds keep every page in range: skip=4 returns the last letter and skip=99 an empty page, both with x-total-count 5.",
+        "task": "Implement `page_params` (defaults 10 and 0; limit 1 to 50; offset any u32; unknown keys rejected, with the messages in the checks), `window` (clamped start and end, and `Some(end)` as the next offset only when end < total) and the rest of `list`: the page with one task per line, `x-total-count`, and the `link` header with rel=\"next\" when there is a next page. Run until `axum-pagination: all checks passed`.",
+        "success": "Seven pages and five 400 answers match exactly, the huge offset is an empty page, following next links from limit 7 visits all 23 tasks once, and the three unit tests pass.",
+        "question": "There are 23 tasks, and a client requests ?limit=3&offset=20. Which response is right?",
+        "answers": [
+            "Tasks 21 to 23 with a next link to offset 23",
+            "Tasks 21 to 23 and no next link",
+            "400, because offset plus limit equals the total",
+        ],
+        "correctAnswer": 1,
+        "feedback": "The page ends exactly at the total, so no item follows: end < total is false and no next link is sent.",
+        "recall": [
+            {
+                "question": "Why are limit and offset parsed as `u32` instead of `usize` in this lab?",
+                "answer": "`usize` is 32 bits on wasm32, where the phone labs run, and 64 bits on a desktop. A fixed-width `u32` gives the same accepted range and the same 400 answers on every target.",
+            },
+            {
+                "question": "What does `link: </tasks?limit=10&offset=20>; rel=\"next\"` tell a client, and when must it be absent?",
+                "answer": "It gives the URL of the next page in the standard link header of RFC 8288. It must be absent on the last page, when end equals the total, so a client that follows links stops instead of fetching an empty page.",
+            },
+        ],
+        "misconception": "Pagination is just slicing the list with the numbers the client sends.",
+        "correction": "The numbers are untrusted: bound the limit, clamp both ends of the slice with saturating arithmetic, and tell the client whether a next page exists.",
+        "traceSteps": [
+            ("Validate", "limit must be 1 to 50 and offset a `u32`; anything else is a 400 with a message."),
+            ("Clamp", "start and end are clamped to the total with saturating addition, so the slice never panics."),
+            ("Link", "`x-total-count` is always set; `link` with rel=\"next\" only when end < total."),
+        ],
+        "transferChallenge": "Add a rel=\"prev\" link for every page after the first. Then switch to cursor pagination with `?after=ID` and test that inserting a task between two requests no longer shifts the next page.",
+        "resources": [DOCS, {"title": "RFC 8288: Web Linking", "url": "https://www.rfc-editor.org/rfc/rfc8288"}],
+    },
+    {
+        "id": "axum-request-id",
+        "unit": "axum-api",
+        "kind": "cargo",
+        "title": "Request IDs and an Access Log in Middleware",
+        "concept": "from_fn_with_state, request extensions and layer order",
+        "minutes": 30,
+        "summary": "Give every request an id in middleware, pass it to handlers through request extensions, echo it in a response header, and write one access-log line per response, rejections included.",
+        "rule": "Middleware passes values inward through request extensions; the last layer added is outermost, so the middleware that creates a value must wrap the ones that read it.",
+        "explanation": [
+            "When a user reports a failed request, a request id lets you find it in the logs of every service it passed through. The lab's `assign_id` keeps an id that the client or a proxy already sent in `x-request-id` if it is 1 to 32 letters, digits or dashes, and otherwise issues req-1, req-2 and so on from a counter. Validating a client-supplied id matters because it ends up in your logs, where an unbounded or oddly formatted string could flood them or make lines misleading. The same id goes back to the client in the response header.",
+            "`middleware::from_fn_with_state(state, f)` builds a layer from an async function whose first arguments are extractors such as `State<Telemetry>`, followed by the `Request` and `Next`. The state holds an `AtomicU32` counter and a `Mutex<Vec<String>>` log, shared through `Arc`. A middleware hands a value inward with `request.extensions_mut().insert(RequestId(..))`: extensions are a map keyed by type that travels with the request. A handler reads it with the `Extension<RequestId>` extractor. If no middleware inserted it, that extractor rejects with 500 Internal Server Error and the text Missing request extension, because the server is misconfigured, not the client; a unit test checks exactly that.",
+            "Order decides what each middleware sees. In `routes().layer(a).layer(b)` the last layer, b, is outermost: a request passes b, then a, then the router. The access log reads the id from the extensions, so `assign_id` must be the outer layer and `access_log` the inner one. Swapped, the log runs first, finds no id and writes id=-, which is this lab's wrong variant. The log records the status after `next.run` returns, so it also sees answers that no handler produced: the 400 from a `Path` rejection and the fallback's 404.",
+            "On desktop, the tracing crate with tower-http's `TraceLayer` and its request-id layers, `SetRequestIdLayer` and `PropagateRequestIdLayer`, provide this with structured, levelled logs. They are not part of the phone profile, and they work the same way: one layer creates the id, extensions carry it, and the outermost layer sees the final status.",
+            LOCAL_PROFILE,
+            terminal("outermost"),
+            GRADING,
+        ],
+        "exampleCaption": "A from_fn middleware picks a locale once and inserts it as an extension; the handler extracts Extension<Locale> and greets in English or German.",
+        "task": "Implement `assign_id` (keep an acceptable incoming `x-request-id`, else issue req-N; insert `RequestId` into the request extensions; run the stack; set the response header) and `access_log` (read method, path and id before `next.run`, then push `METHOD PATH STATUS id=ID`), and add both to `app()` with `from_fn_with_state`, in the order that lets the log see the id. Run until `axum-request-id: all checks passed`.",
+        "success": "Six requests get the right ids, including a reused client id and two replaced invalid ones, the 400 and 404 answers are logged with their ids, and the three unit tests pass.",
+        "question": "`app()` is `routes().layer(from_fn_with_state(t.clone(), assign_id)).layer(from_fn_with_state(t, access_log))`. What does the access log write as the id?",
+        "answers": [
+            "The assigned id, because both layers wrap the same routes",
+            "id=-, because access_log is now outermost and runs before assign_id has inserted the id",
+            "Nothing: the program does not compile",
+        ],
+        "correctAnswer": 1,
+        "feedback": "The last layer is outermost. access_log reads the extensions before assign_id has run, so the id is missing; swap the two layers.",
+        "recall": [
+            {
+                "question": "A handler takes `Extension(id): Extension<RequestId>`, but no middleware inserts it. What does the client get?",
+                "answer": "500 Internal Server Error with the text Missing request extension: the extractor rejects because the server is misconfigured, and the handler never runs. The lab's third unit test checks exactly this.",
+            },
+            {
+                "question": "Why does the access log record the 400 for GET /tasks/abc, even though no handler ran?",
+                "answer": "access_log wraps the whole router. It calls `next.run`, the `Path` rejection becomes the 400 response inside, and the log writes its line when that response comes back, whatever produced it.",
+            },
+        ],
+        "misconception": "Middleware can pass data to handlers only through global variables, and the order of layers does not matter.",
+        "correction": "Request extensions carry values inward for one request, and the last layer added is outermost, so the producer of a value must wrap its consumers.",
+        "traceSteps": [
+            ("Outermost", "`assign_id` keeps or issues the id, inserts `RequestId` and later stamps the response header."),
+            ("Inner", "`access_log` reads method, path and id, waits for the response and appends its line."),
+            ("Handler", "`show_task` extracts `Extension<RequestId>`; rejections and the fallback are logged as well."),
+        ],
+        "transferChallenge": "Measure each request with `std::time::Instant` in `access_log`, append the elapsed microseconds to the line, and write a test that checks only the shape of that field, since durations differ between runs.",
+        "resources": [DOCS, {"title": "middleware::from_fn_with_state", "url": "https://docs.rs/axum/0.8.9/axum/middleware/fn.from_fn_with_state.html"}, {"title": "Extension", "url": "https://docs.rs/axum/0.8.9/axum/struct.Extension.html"}],
+    },
+    {
+        "id": "axum-table-tests",
+        "unit": "axum-api",
+        "kind": "cargo",
+        "title": "Table-Driven API Tests That Catch Real Bugs",
+        "concept": "One case table, one runner, and mutants that prove the table is strong enough",
+        "minutes": 35,
+        "summary": "Describe a whole API contract as a table of requests and exact answers, write the runner that reports the first failing case, and prove the table's strength against four deliberately broken versions of the API.",
+        "rule": "A test table is good when the real API passes it and every plausible bug fails it: assert the status and the body, and read state back after every refused write.",
+        "explanation": [
+            "Earlier labs repeated `send` and `assert_eq!` for each request. A table is shorter and easier to review: one row per request with method, URI, body, expected status and expected body, run in order against one fresh app, so later rows see what earlier rows stored. Adding a case is one line, and the table reads like the API contract. The runner stops at the first mismatch and names it, for example case 7: GET /items/1 expected 200 \"write tests\", got 200 \"ship it\". A message with the case number, the request and both answers saves the time you would otherwise spend reproducing the failure.",
+            "A passing table proves little on its own; a table with one row passes too. Mutation testing asks the opposite question: would the table fail if the code were wrong? The lab's `app(bug)` builds the API with one deliberate defect at a time: the fallback answers 200, a conflicting create answers 409 but overwrites anyway, deleting a missing item answers 204, and a blank title is accepted. `main` requires the real API to pass and every mutant to fail. Tools such as cargo-mutants generate mutants automatically on desktop; here they are written by hand so you can see what each one needs.",
+            "Two habits catch most mutants. Assert the body, not only the status: the overwriting conflict still answers 409, and only the body of the next GET shows the damage, so a runner that compares statuses alone lets that mutant survive. That is this lab's wrong variant. And read state back after every refused write, because a 409 or a 400 is only correct if nothing changed. Cover each error path once, including the second DELETE and an unknown path; those are exactly the branches a happy-path test never runs.",
+            "The table runs both in `main` and in `#[test]` functions through the same `run` helper as before, so `cargo test` checks it on the phone as well. A libtest test function stops at its first failing assertion, and the runner likewise reports the first failing case. If you want every failure at once, collect them in a `Vec` and assert at the end that it is empty.",
+            LOCAL_PROFILE,
+            terminal("mutant"),
+            GRADING,
+        ],
+        "exampleCaption": "A four-row table sends GET, HEAD, POST and a wrong-case path through one router and counts the failures.",
+        "task": "Implement `check`: send the cases in order and return `Err` for the first case whose status or body differs, in the form `case N: METHOD URI expected S \"BODY\", got S \"BODY\"`. Then extend `CASES` until the real API passes and all four mutants fail: create, read back, identical retry, a conflict followed by a read, a blank title, two deletes and an unknown path. Run until `axum-table-tests: all checks passed`, then run `cargo test mutant`.",
+        "success": "The real API passes your table of at least eight cases, each of the four mutants is caught at a named case, and the three unit tests pass.",
+        "question": "The runner compares only statuses. Which mutant survives the full table?",
+        "answers": ["FallbackIs200", "ConflictOverwrites", "DeleteMissingIs204"],
+        "correctAnswer": 1,
+        "feedback": "The overwriting conflict still answers 409. Only the body of the following GET shows that the stored title changed, so a status-only runner misses it.",
+        "recall": [
+            {
+                "question": "Why must the table read item 1 again right after the 409 conflict?",
+                "answer": "A refused write is only correct if it changed nothing. The ConflictOverwrites mutant answers the right 409 but stores the new title, and only the body of the next GET reveals it.",
+            },
+            {
+                "question": "What does it prove when every mutant fails the table, and what does it not prove?",
+                "answer": "It proves the table detects those specific bugs, so it checks more than the happy path. It does not prove the API correct in general: a kind of bug nobody wrote a mutant for, or a contract case missing from the table, can still pass.",
+            },
+        ],
+        "misconception": "If the tests pass, the API is well tested.",
+        "correction": "Passing shows the code agrees with the table; mutants show whether the table would notice wrong code. Assert bodies and read state back after refused writes.",
+        "traceSteps": [
+            ("Table", "Each case lists method, URI, body, status and expected body; the cases share one fresh app, in order."),
+            ("Runner", "`check` sends each case and returns the first mismatch with its number, the request and both answers."),
+            ("Mutants", "The real API must pass; FallbackIs200, ConflictOverwrites, DeleteMissingIs204 and BlankTitleAccepted must each fail."),
+        ],
+        "transferChallenge": "Write a fifth mutant, a create that stores the title without trimming it, find out whether any existing case catches it, add the case that does, and then change `check` to collect every failure instead of stopping at the first.",
+        "resources": [DOCS, {"title": "cargo-mutants", "url": "https://mutants.rs/"}],
+    },
+]
+
+_ORDER = [
+    "axum-why-axum",
+    "axum-router-oneshot", "axum-methods-fallback", "axum-route-matching", "axum-nest-merge",
+    "axum-path-extractor", "axum-shared-state", "axum-raw-query", "axum-custom-extractor",
+    "axum-body-limit",
+    "axum-into-response", "axum-error-type", "axum-content-types",
+    "axum-task-service", "axum-oneshot-tests", "axum-middleware", "axum-desktop-server",
+    "axum-crud-store", "axum-pagination", "axum-request-id", "axum-table-tests",
+]
+_BY_ID = {lesson["id"]: lesson for lesson in _LESSONS_1_0 + _LESSONS_1_1}
+assert sorted(_BY_ID) == sorted(_ORDER) and len(_BY_ID) == len(_LESSONS_1_0 + _LESSONS_1_1)
+LESSONS = [_BY_ID[lid] for lid in _ORDER]
+
 UNITS = [
+    {"id": "axum-start", "level": 11, "title": "Why Axum",
+     "subtitle": "Where Axum fits next to Next.js, Express and Actix Web"},
     {"id": "axum-routing", "level": 11, "title": "Routers and Handlers",
-     "subtitle": "Services, methods, fallbacks and path matching"},
+     "subtitle": "Services, methods, fallbacks, path matching and nested routers"},
     {"id": "axum-extractors", "level": 12, "title": "Extractors and State",
-     "subtitle": "Typed paths, bodies, raw queries and shared state"},
+     "subtitle": "Typed paths, raw queries, shared state, your own extractors and body limits"},
     {"id": "axum-responses", "level": 13, "title": "Responses and Errors",
-     "subtitle": "IntoResponse tuples, custom types and error enums"},
+     "subtitle": "IntoResponse tuples, error enums, content types and negotiation"},
     {"id": "axum-service", "level": 14, "title": "Service Lab, Tests and Serving",
      "subtitle": "The task contract, cargo test, middleware and desktop serving"},
+    {"id": "axum-api", "level": 15, "title": "A Complete API in Memory",
+     "subtitle": "CRUD, pagination, request ids and table-driven tests"},
 ]
 
 TERMS = [
@@ -601,4 +1133,14 @@ TERMS = [
     ("axum-error", "axum-error-type", "Result<T, ApiError>", "Handler return type whose error converts itself into a status and message."),
     ("axum-middleware", "axum-middleware", "middleware::from_fn", "Turns an async function of Request and Next into a layer."),
     ("axum-serve", "axum-desktop-server", "axum::serve", "Desktop-only: serves a Router on a TcpListener."),
+    ("axum-tower-service", "axum-why-axum", "Tower Service", "Async function from request to response; Axum routers, handlers and middleware are all Services."),
+    ("axum-nest", "axum-nest-merge", "Router::nest", "Mounts a router under a path prefix and strips the prefix before the inner router matches."),
+    ("axum-raw-query", "axum-raw-query", "RawQuery", "Extractor for the undecoded query string after ?, or None without one."),
+    ("axum-from-request-parts", "axum-custom-extractor", "FromRequestParts", "Trait for extractors that read the request head and state, and may reject."),
+    ("axum-body-limit", "axum-body-limit", "DefaultBodyLimit", "Layer that sets the size limit of buffering body extractors such as String."),
+    ("axum-vary", "axum-content-types", "vary: accept", "Response header telling caches that the body depends on the accept header."),
+    ("axum-location", "axum-crud-store", "location header", "URL of a newly created resource, sent with 201 Created."),
+    ("axum-link-next", "axum-pagination", "link rel=\"next\"", "RFC 8288 response header that points to the next page of a list."),
+    ("axum-extension", "axum-request-id", "Extension<T>", "Extractor for a value that middleware inserted into the request extensions."),
+    ("axum-mutant", "axum-table-tests", "Mutant", "Deliberately broken version of code, used to check that tests fail when they should."),
 ]

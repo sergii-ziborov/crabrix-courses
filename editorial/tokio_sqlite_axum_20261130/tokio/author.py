@@ -6,7 +6,9 @@ Run from anywhere: python3 editorial/tokio_sqlite_axum_20261130/tokio/author.py
 
 The script writes courses/tokio/{course,provenance,terms}.json, units, lessons,
 checks and the Cargo starter projects (starters/<id>.rs becomes
-projects/<id>/src/main.rs). It then renders a lesson-map PNG for every lesson
+projects/<id>/src/main.rs). Every lab check carries its app-private harness
+(cargo-harness-v1): harness/<id>.rs becomes evidence.harness.source with the
+verdict "<id>: verified". It then renders a lesson-map PNG for every lesson
 with the same renderer tools/complete_lesson_illustrations.py uses, so the
 course arrives with its illustrations. Run tools/recompute_digests.py tokio
 afterwards. Existing contentDigest values are kept until that refresh.
@@ -25,24 +27,36 @@ COURSE_ID = "tokio"
 ROOT = REPO / "courses" / COURSE_ID
 SOURCE_SHA = "fa7040cc3c404e3c0bfb1ab67f65e46abf8200fa"
 REVISION = "tokio_sqlite_axum_20261130"
+CONTENT_VERSION = "1.2.0"
+MINIMUM_APP_VERSION = "1.2.3"
+CAPABILITIES = ["workflow-terminal-v1", "cargo-harness-v1"]
 
 UNITS = [
     ("tokio-runtime-tasks", "Runtime and Tasks",
-     "Build the runtime yourself and own every task you spawn",
-     ["tokio-runtime-block-on", "tokio-task-handles"]),
+     "Why Tokio, the runtime you build yourself, and owning every task and its failures",
+     ["tokio-why-tokio", "tokio-runtime-block-on", "tokio-task-handles", "tokio-joinset-failures"]),
     ("tokio-queues-limits", "Queues and Limits",
-     "Bound the queue, measure where the producer waits, cap work in flight",
-     ["tokio-bounded-channel", "tokio-measure-backpressure", "tokio-semaphore-concurrency"]),
+     "Bound the queue, measure where the producer waits, cap work in flight, batch the writes",
+     ["tokio-bounded-channel", "tokio-measure-backpressure", "tokio-semaphore-concurrency",
+      "tokio-channel-batching"]),
     ("tokio-stopping", "Stopping Safely",
      "Signal shutdown, survive dropped futures, keep the one thread free",
      ["tokio-watch-shutdown", "tokio-cancel-safety", "tokio-blocking-in-async"]),
+    ("tokio-shared-state", "Shared State",
+     "Locks across .await, readers and writers, wake-ups, and one-time initialization",
+     ["tokio-mutex-across-await", "tokio-rwlock-config", "tokio-notify-wakeups",
+      "tokio-once-cell-init"]),
+    ("tokio-patterns", "Fan-out, Pools and Retries",
+     "Broadcast to many subscribers, share work among workers, retry within a budget",
+     ["tokio-broadcast-fanout", "tokio-worker-pool", "tokio-retry-budget"]),
     ("tokio-production", "Requests, Debugging and the Final Lab",
      "Reply channels, stuck tasks, the desktop runtime, and the full pipeline",
      ["tokio-oneshot-reply", "tokio-stuck-task-debugging", "tokio-desktop-runtime",
       "tokio-producer-consumer-lab"]),
 ]
 
-MODULES = ["lessons_runtime", "lessons_queues", "lessons_stopping", "lessons_capstone"]
+MODULES = ["lessons_runtime", "lessons_queues", "lessons_stopping", "lessons_shared",
+           "lessons_patterns", "lessons_capstone"]
 
 # Connections that leave this course (first lesson's previous step).
 OUTSIDE_PREVIOUS = ("Runtimes", "Why async needs an executor")
@@ -62,6 +76,17 @@ TERMS = [
     ("tokio-oneshot", "oneshot channel", "Carries exactly one value, typically the reply to one request.", "tokio-oneshot-reply"),
     ("tokio-weak-sender", "WeakSender", "A sender handle that does not keep the channel open; upgrade it only when you must send.", "tokio-stuck-task-debugging"),
     ("tokio-select", "select!", "Desktop macro that waits for the first ready branch and drops the other futures.", "tokio-desktop-runtime"),
+    ("tokio-async-runtime", "Async runtime", "Polls futures as tasks and drives I/O and timers; Rust ships none, and Axum, Tonic and reqwest run on Tokio.", "tokio-why-tokio"),
+    ("tokio-join-error", "JoinError", "Why a task produced no value: it was cancelled, or on a desktop it panicked.", "tokio-joinset-failures"),
+    ("tokio-task-id", "task::Id", "Identifies a task; AbortHandle::id and JoinError::id map completion-order results back to names.", "tokio-joinset-failures"),
+    ("tokio-recv-many", "recv_many", "Waits for one message, then appends every queued message up to a limit to a buffer.", "tokio-channel-batching"),
+    ("tokio-async-mutex", "tokio::sync::Mutex", "An async mutex whose guard may be held across .await; waiters get the lock in FIFO order.", "tokio-mutex-across-await"),
+    ("tokio-rwlock", "RwLock", "Many readers or one writer; Tokio's is fair, so a waiting writer is not starved by later readers.", "tokio-rwlock-config"),
+    ("tokio-notify", "Notify", "Wakes waiting tasks without carrying data; notify_one stores one permit when nobody waits.", "tokio-notify-wakeups"),
+    ("tokio-once-cell", "OnceCell", "A cell set once by an async initializer that one caller runs while the others wait.", "tokio-once-cell-init"),
+    ("tokio-broadcast", "broadcast channel", "Every receiver gets every value; send never waits, and a receiver that falls behind gets Lagged(n).", "tokio-broadcast-fanout"),
+    ("tokio-fan-in", "Fan-in", "Many tasks send into clones of one Sender; the collector ends when every clone is dropped.", "tokio-worker-pool"),
+    ("tokio-retry-budget", "Retry budget", "A shared limit on retries across all calls, so an outage does not multiply the load.", "tokio-retry-budget"),
 ]
 
 CARGO_TOML = """[package]
@@ -142,6 +167,21 @@ def marker(lid: str) -> str:
     return f"{lid}: ok"
 
 
+def verdict(lid: str) -> str:
+    return f"{lid}: verified"
+
+
+def harness(lid: str) -> dict:
+    """The app-private check (crabrix-poc docs/lesson-cargo-harness.md). The app
+    rewrites its single `println!("<verdict>");` to carry a per-attempt nonce."""
+    source = (HERE / "harness" / f"{lid}.rs").read_text(encoding="utf-8")
+    text = verdict(lid)
+    assert not any(c in text for c in '\n"\\{}'), lid
+    assert source.count(f'println!("{text}");') == 1, lid
+    assert source.startswith("//!") and "\nuse super::*;\n" in source and "\npub fn run() {\n" in source, lid
+    return {"source": source, "verdict": text}
+
+
 def check_rules(lesson: dict) -> None:
     """The stricter rules from tests/ that apply to a normal course."""
     lid = lesson["id"]
@@ -215,6 +255,7 @@ def check_json(lesson: dict) -> dict:
         "expectedOutput": {"kind": "contains", "value": marker(lesson["id"])},
         "requiresSourceChange": True,
         "requiredFiles": ["Cargo.toml", "Cargo.lock", "src/main.rs"],
+        "harness": harness(lesson["id"]),
     }}
 
 
@@ -238,17 +279,19 @@ def main() -> None:
             lessons[lesson["id"]] = lesson
     ordered = [lid for *_, ids in UNITS for lid in ids]
     assert sorted(ordered) == sorted(lessons), set(ordered) ^ set(lessons)
+    labs = sorted(lid for lid, lesson in lessons.items() if lesson["lab"])
+    assert labs == sorted(path.stem for path in (HERE / "harness").glob("*.rs")), labs
     save(ROOT / "course.json", {
-        "id": COURSE_ID, "language": "en", "contentVersion": "1.0.0", "order": 10,
+        "id": COURSE_ID, "language": "en", "contentVersion": CONTENT_VERSION, "order": 10,
         "level": "ADVANCED", "title": "Tokio in Practice",
-        "subtitle": "Bounded queues, backpressure, shutdown without lost messages, and stuck-task debugging",
+        "subtitle": "Why Tokio, bounded queues, shared state, fan-out, shutdown without lost messages, and stuck-task debugging",
         "systemImage": "bolt.horizontal.circle.fill", "theme": "concurrency",
-        "minimumAppVersion": "1.1.8", "requiredCapabilities": ["workflow-terminal-v1"],
+        "minimumAppVersion": MINIMUM_APP_VERSION, "requiredCapabilities": CAPABILITIES,
         "unitIDs": [unit for unit, *_ in UNITS], **keep(ROOT / "course.json", "contentDigest"),
     })
     save(ROOT / "provenance.json", {
         "sourceURL": "https://github.com/sergii-ziborov/crabrix-courses", "sourceSHA": SOURCE_SHA,
-        "courseID": COURSE_ID, "contentVersion": "1.0.0", "editorialRevision": REVISION,
+        "courseID": COURSE_ID, "contentVersion": CONTENT_VERSION, "editorialRevision": REVISION,
     })
     save(ROOT / "terms.json", [
         {"id": tid, "order": 2100 + index, "term": term, "description": description, "topic": topic}
