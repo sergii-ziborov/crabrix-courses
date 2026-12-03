@@ -1,10 +1,13 @@
-# Axum: Routers, State and Extractors (course `axum` 1.1.0)
+# Axum: Routers, State and Extractors (course `axum` 1.2.0)
 
 Authoring candidate for revision `tokio_sqlite_axum_20261130`. Version 1.1.0 (1 December
 2026) extends the 11 lessons of 1.0.0 to 21 in six units: a first reading lesson, Why Axum,
-and nine new Cargo labs; every 1.0.0 lesson ID, check and project is unchanged. Course order 12,
-theme `projects`, minimum app 1.1.8 with `workflow-terminal-v1` (the labs use the
-project terminal). It continues the std-only `route-http` unit of Cargo & Real
+and nine new Cargo labs; every 1.0.0 lesson ID, check and project is unchanged. Version
+1.2.0 (3 December 2026, backlog item QA-01) changes only the grading: every Cargo lab's
+check carries an app-private harness (see "Harness (cargo-harness-v1)"); lessons, starters,
+projects and lesson IDs are unchanged. Course order 12, theme `projects`, minimum app 1.2.3
+with `workflow-terminal-v1` (the labs use the project terminal) and `cargo-harness-v1`.
+It continues the std-only `route-http` unit of Cargo & Real
 Projects with the Axum framework API itself.
 
 ## Device profile
@@ -87,11 +90,71 @@ requests stored nothing.
 ## Grading
 
 Cargo labs: `compilerRun` with `expectedOutput: contains "<id>: all checks passed"`,
-`requiresSourceChange: true` and `requiredFiles: [Cargo.toml, Cargo.lock, src/main.rs]`.
-The app enforces exactly that (RustLearningPath.swift): changed tree, successful
-run, stdout contains the line. It has no source-fragment rules for compilerRun, so
-a learner who deletes the assertions and prints the line would pass; the line is
-printed only after all assertions in `main` and is backed by `#[cfg(test)]` tests.
+`requiresSourceChange: true`, `requiredFiles: [Cargo.toml, Cargo.lock, src/main.rs]`
+and, since 1.2.0, `harness: {source, verdict: "<id>: verified"}`. Up to 1.1.0 the app
+enforced only a changed tree, a successful run and the line in stdout, so a learner who
+deleted the assertions in `main` and printed the line passed. From 1.2.0 the harness is
+the authority: `expectedOutput` stays for display, and a learner who removes their own
+marker line still passes when the harness passes. The line is still printed only after
+all assertions in `main` and is backed by `#[cfg(test)]` tests.
+
+## Harness (cargo-harness-v1)
+
+The contract is the app's `docs/lesson-cargo-harness.md` (QA-01). For a graded Run of a
+Cargo lab the app compiles a private copy of the learner's project: the single line of
+`src/main.rs` that starts at column 0 with `fn main()` (optionally `-> T`, then `{`) is
+renamed to `__crabrix_learner_main` under `#[allow(dead_code)]`; `mod crabrix_check;`
+is inserted after the leading block of blank lines, `//` comments and `#![...]` inner
+attributes, before the learner's own items; a new `main` that calls the learner's `main`
+and then `crabrix_check::run()` is appended; `src/crabrix_check.rs` is the harness with `println!("<verdict>");` rewritten
+to `println!("<verdict> <nonce>");`, a fresh 32-hex-digit nonce per attempt. The attempt
+passes only when the process succeeds and stdout ends with `"<verdict> <nonce>\n"`.
+Test, Check, Build, Debug and the terminal's `cargo run` use the learner's files unchanged.
+
+The 18 harnesses are `cargo_harness/<id>.rs`, separate from `harness/`, which holds the
+generated std-v1 verification caller of `axum-route-matching` (that lab already had an
+app-private harness and needs no change). author.py copies each file verbatim into
+`checks/<id>.json` and asserts that the verdict is printed exactly once and last. Every
+harness:
+
+- is a child module (`use super::*;`, `pub fn run()`) and calls only items the starter
+  already defines (`app`, `app(state)`, the state types and their fields, `send` in
+  oneshot-tests, `Case`, `CASES` and `check` in table-tests, `TaskView`, `ApiError` and
+  `find`); no lab needed an API addition, because every starter already exposes its router
+  as `fn app()` or `fn app(state)`;
+- builds its own state and sends its own in-memory requests with
+  `tower::ServiceExt::oneshot`, with inputs of its own (other ids, names,
+  keys, titles and limits, a 37-item list for pagination), and checks statuses, headers,
+  bodies and the state afterwards; the lesson's limits and messages are literals, not the
+  learner's constants;
+- for oneshot-tests calls the learner's `send` on its own echo router (method, URI with
+  query, body of 50,000 bytes) and on the lab's app; for table-tests builds its own copy of
+  the API and the four mutants, runs `CASES` with its own runner, and calls the learner's
+  `check` on tables it wrote (order, first mismatch, body-only mismatch, exact message);
+- bounds every request with `within`: the future is polled once per scheduler turn with
+  `tokio::task::yield_now` between polls, at most 1,000 turns, then
+  `crabrix check: ... did not answer`; the runtime is `Builder::new_current_thread()` and
+  `block_on`, as in the labs, inside the 22-crate profile with no new crates or features;
+- fails with `assert!`/`panic!` messages that start with `crabrix check:` and name the
+  request, what came back and what was expected; prints nothing but the verdict, once, last;
+- calls every macro by its `::std::` path (`::std::assert!`, `::std::format!`, ...) and the
+  crates as `::axum`, `::tower`, `::tokio`; author.py refuses a harness with any other
+  unqualified macro. A `macro_rules! assert` in the learner's file is in textual scope in
+  every module declared after it, so a harness with plain `assert!` declared after it
+  would be silenced. Two defences close that: the app declares `mod crabrix_check;`
+  before the learner's items, and the harness never names a macro the learner can
+  redefine. verify.py shows each on its own: `macroShadowInScope` declares the module
+  at the end of the file, after the learner's macros, and every harness still fails the
+  wrong solution; `shadowControl` takes a copy of the task-service harness with plain
+  `assert!`, which passes the wrong solution when declared after the macros and fails it
+  with the app's placement. The one unqualified macro is the verdict `println!`, which
+  the app's transform requires; shadowing it can only lose the verdict, never fake one.
+
+Limit (for the app): the nonce is written into `src/crabrix_check.rs`, which is part of the
+crate being compiled, so learner code could read it at compile time
+(`include_str!("crabrix_check.rs")`) or, where the runtime exposes the project files, at
+run time, then print the verdict and exit. No harness can prevent that; the app would
+have to reject such sources or keep the nonce out of the compiled tree.
 
 Why Axum is a `planned` lesson with `reasoning` evidence (correct answer 1). Its
 illustration is a measurement chart instead of a code map, rendered by illustrate.py
@@ -124,6 +187,9 @@ is a full-stack React framework and the test uses none of its rendering, so the 
 show runtime cost, not a verdict.
 
 ## Reproduce
+
+`python3 editorial/tokio_sqlite_axum_20261130/axum/verify.py <lab-id>...` runs only the
+harness verification for the named labs and writes nothing.
 
 ```sh
 python3 editorial/tokio_sqlite_axum_20261130/axum/author.py
@@ -170,6 +236,30 @@ limit counts bytes read rather than `content-length`, the nested trailing-slash 
 `probes/desktop-extractors/` (desktop, own lock) checks the default `Query` and `Json`
 rejections quoted in the raw-query and content-types lessons (duplicate field 400,
 unknown key ignored, 415, 400, 422).
+
+For the harnesses (1.2.0), verify.py applies the app's transform exactly as above, with a
+fresh nonce per attempt, and builds and runs each attempt natively and for wasm32-wasip1
+under Node's WASI, with the course's Cargo.toml and Cargo.lock (`--locked --offline`).
+Per lab: the reference passes; the reference with its own marker line removed passes
+(and in the reference run its own output still comes before the verdict); the unchanged starter fails; the
+wrong solution fails; a marker forgery (the starter's `main` reduced to printing the old
+marker) fails; an assertion removal (the wrong solution with every assert, assert_eq,
+assert_ne and panic in `main` replaced by `()`) fails; an
+early exit (the starter's `main` prints the verdict text and calls
+`std::process::exit(0)`) exits 0 and still fails, because the verdict has no nonce; a
+macro-shadowing variant (the wrong solution with `macro_rules!` assert, assert_eq,
+assert_ne and panic expanding to `()` after its `//!` comment, which also silences its own
+`main`) fails; and the same source with `mod crabrix_check;` declared at the end of the
+file instead (`macroShadowInScope`, the macros in the harness's scope) fails too. In the
+assertion-removal and both shadowing variants, whenever the learner's `main` runs to its
+marker line, the failure is the harness's own `crabrix check:` line; in router-oneshot
+the wrong solution's `/hello/:name` makes Axum 0.8 panic inside `app()`, so those runs
+stop in the learner's `main` before the harness starts (`stoppedIn`). Every
+attempt compiles, the harness emits no warnings, the harness files are rustfmt-clean, and
+every course Cargo.lock and every copied lock is byte-identical after the builds.
+`verification.json` → `harness` holds each attempt's exit code, nonce check and first
+`crabrix check:` line, and `summary.harness` the counts per category; `summary.allPassed`
+is computed from them.
 
 Not covered here: the Crabrix on-device compiler, WasmKit and a phone. Run the
 app's local Cargo lesson gate on the signed test pack before publication.
