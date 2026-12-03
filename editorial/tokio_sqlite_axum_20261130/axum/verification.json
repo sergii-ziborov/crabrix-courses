@@ -1332,11 +1332,4242 @@
   },
   "scope": "Desktop rustc/cargo execution and wasm32-wasip1 builds run under Node's WASI. Not run here: the Crabrix on-device compiler, WasmKit and an iPhone; the two-minute figure comes from the app's 2026-10-25 Axum device measurement of the same 22-crate profile. The Why Axum benchmark is evidence recorded on 2026-12-01 (evidence/why-axum-20261201); verify.py checks that the lesson quotes it and that the measured server still builds and answers, but does not re-run the load test.",
   "startersFormatted": true,
+  "harness": {
+    "capability": "cargo-harness-v1",
+    "transform": "app's LessonCargoHarness.instrument: the single top-level `fn main()` becomes `#[allow(dead_code)] fn __crabrix_learner_main()`, `mod crabrix_check;` is inserted after the leading blank, // and #![ lines, a main calling it and then crabrix_check::run() is appended, src/crabrix_check.rs gets `println!(\"<verdict> <nonce>\");` with a fresh 32-hex-digit nonce per attempt; an attempt passes only when the process succeeds and stdout ends with \"<verdict> <nonce>\\n\"",
+    "variants": {
+      "reference": "solutions/<id>.rs",
+      "referenceWithoutMarker": "the reference with its own success-line println removed",
+      "starter": "the unchanged starter",
+      "wrong": "wrong/<id>.rs",
+      "markerForgery": "the starter with main reduced to println of the old marker",
+      "assertionRemoval": "the wrong solution with every assert/assert_eq/assert_ne/panic in main replaced by ()",
+      "earlyExit": "the starter with main printing the verdict text and calling std::process::exit(0) first",
+      "macroShadow": "the wrong solution with macro_rules! assert/assert_eq/assert_ne/panic expanding to () after its //! doc comment",
+      "macroShadowInScope": "macroShadow with `mod crabrix_check;` appended at the end instead, so the macros are in the harness's textual scope; only its ::std:: paths stop them"
+    },
+    "summary": {
+      "labs": 18,
+      "referencePassed": 18,
+      "referenceWithoutMarkerPassed": 18,
+      "starterRejected": 18,
+      "wrongRejected": 18,
+      "markerForgeryRejected": 18,
+      "assertionRemovalRejected": 18,
+      "earlyExitRejected": 18,
+      "macroShadowRejected": 18,
+      "macroShadowInScopeRejected": 18,
+      "rustfmtClean": true,
+      "locksUnchanged": true,
+      "copiesLocksUnchanged": true,
+      "nativeAndWasm": true
+    },
+    "shadowControl": {
+      "lab": "axum-task-service",
+      "harness": "copy with unqualified assert!",
+      "moduleAfterLearnerMacrosPassedWrongSolution": true,
+      "appPlacementPassedWrongSolution": false
+    },
+    "labs": [
+      {
+        "id": "axum-router-oneshot",
+        "verdict": "axum-router-oneshot: verified",
+        "harnessSHA256": "236adada8a7075b570642660f48019b090e4e146c179e1351952584f3dfee79e",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /health answered 404 \"\", expected 200 \"ok\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /health answered 404 \"\", expected 200 \"ok\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-methods-fallback",
+        "verdict": "axum-methods-fallback: verified",
+        "harnessSHA256": "aa40dc3b77763fd5cc4200bfcb5aea97ad2f31311b283fb6c2c7a6c565cac69f",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks answered 405 \"\", expected 201 \"created\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks answered 405 \"\", expected 201 \"created\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /nope/deeper answered 200 \"no route for GET /nope/deeper\", expected 404 \"no route for GET /nope/deeper\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /nope/deeper answered 200 \"no route for GET /nope/deeper\", expected 404 \"no route for GET /nope/deeper\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /nope/deeper answered 200 \"no route for GET /nope/deeper\", expected 404 \"no route for GET /nope/deeper\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /nope/deeper answered 200 \"no route for GET /nope/deeper\", expected 404 \"no route for GET /nope/deeper\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /nope/deeper answered 200 \"no route for GET /nope/deeper\", expected 404 \"no route for GET /nope/deeper\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /nope/deeper answered 200 \"no route for GET /nope/deeper\", expected 404 \"no route for GET /nope/deeper\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-nest-merge",
+        "verdict": "axum-nest-merge: verified",
+        "harnessSHA256": "82b939f701d1ae0ea91bea706459dc8a2bcb2cb4106d81b7dbb996d0778a00b1",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"page not found\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"page not found\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"unknown API endpoint\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"unknown API endpoint\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"unknown API endpoint\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"unknown API endpoint\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"unknown API endpoint\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /api/v1/tasks answered 404 \"unknown API endpoint\", expected 200 \"all tasks (handler saw /)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-path-extractor",
+        "verdict": "axum-path-extractor: verified",
+        "harnessSHA256": "389465e89cb9b25b0236bf3d47d1139b021120e213c9d4464a2c231e6a1312d1",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/seven answered 200 \"task seven\"; a capture that is not a u32 must be rejected with 400",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/seven answered 200 \"task seven\"; a capture that is not a u32 must be rejected with 400",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/seven answered 200 \"task seven\"; a capture that is not a u32 must be rejected with 400",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/seven answered 200 \"task seven\"; a capture that is not a u32 must be rejected with 400",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/seven answered 200 \"task seven\"; a capture that is not a u32 must be rejected with 400",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/seven answered 200 \"task seven\"; a capture that is not a u32 must be rejected with 400",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-shared-state",
+        "verdict": "axum-shared-state: verified",
+        "harnessSHA256": "e0a365f68e326d2814d07417bf7983c2d5ead23199a81d16b74b6c324b3df2f9",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /visits on the router answered 200 \"1\", expected 200 \"2\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /visits on the router answered 200 \"1\", expected 200 \"2\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /visits on the router answered 200 \"1\", expected 200 \"2\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /visits on the router answered 200 \"1\", expected 200 \"2\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /visits on the router answered 200 \"1\", expected 200 \"2\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /visits on the router answered 200 \"1\", expected 200 \"2\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-raw-query",
+        "verdict": "axum-raw-query: verified",
+        "harnessSHA256": "b12b8d39ac667bdd3126198429ade4e8362813440a1ee38ccd275742736ecc65",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=1&limit=1 answered 200 \"write docs\", expected 400 \"repeated parameter limit\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=1&limit=1 answered 200 \"write docs\", expected 400 \"repeated parameter limit\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=1&limit=1 answered 200 \"write docs\", expected 400 \"repeated parameter limit\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=1&limit=1 answered 200 \"write docs\", expected 400 \"repeated parameter limit\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=1&limit=1 answered 200 \"write docs\", expected 400 \"repeated parameter limit\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=1&limit=1 answered 200 \"write docs\", expected 400 \"repeated parameter limit\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-custom-extractor",
+        "verdict": "axum-custom-extractor: verified",
+        "harnessSHA256": "5a26b26306b72adffc42961c97170de9d39e3644e333df687a7ef92826144233",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /hello with authorization Some(\"Bearer key-ann\") answered 200 \"hello, guest\", expected 401 \"unknown API key\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /hello with authorization Some(\"Bearer key-ann\") answered 200 \"hello, guest\", expected 401 \"unknown API key\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /hello with authorization Some(\"Bearer key-ann\") answered 200 \"hello, guest\", expected 401 \"unknown API key\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /hello with authorization Some(\"Bearer key-ann\") answered 200 \"hello, guest\", expected 401 \"unknown API key\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /hello with authorization Some(\"Bearer key-ann\") answered 200 \"hello, guest\", expected 401 \"unknown API key\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /hello with authorization Some(\"Bearer key-ann\") answered 200 \"hello, guest\", expected 401 \"unknown API key\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-body-limit",
+        "verdict": "axum-body-limit: verified",
+        "harnessSHA256": "30f62224d2d8d670a3f84d1addbdb372d5a9e9372bec8052d76419852711ed4e",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with 65 bytes answered 201 \"note of 65 bytes\", expected 413 \"Failed to buffer the request body: length limit exceeded\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with 65 bytes answered 201 \"note of 65 bytes\", expected 413 \"Failed to buffer the request body: length limit exceeded\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /upload with 33 bytes answered 201 \"uploaded 33 bytes\", expected 413 \"uploads are limited to 32 bytes\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /upload with 33 bytes answered 201 \"uploaded 33 bytes\", expected 413 \"uploads are limited to 32 bytes\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /upload with 33 bytes answered 201 \"uploaded 33 bytes\", expected 413 \"uploads are limited to 32 bytes\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /upload with 33 bytes answered 201 \"uploaded 33 bytes\", expected 413 \"uploads are limited to 32 bytes\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /upload with 33 bytes answered 201 \"uploaded 33 bytes\", expected 413 \"uploads are limited to 32 bytes\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /upload with 33 bytes answered 201 \"uploaded 33 bytes\", expected 413 \"uploads are limited to 32 bytes\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-into-response",
+        "verdict": "axum-into-response: verified",
+        "harnessSHA256": "72ff0c17f20b5f600c6305351211233ed05fc55b02999aa6e9c8f4c18e7f4d32",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/5 answered 200 with content-type \"text/plain; charset=utf-8\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\", expected 200 with content-type \"application/json\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/5 answered 200 with content-type \"text/plain; charset=utf-8\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\", expected 200 with content-type \"application/json\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/5 answered 200 with content-type \"text/plain; charset=utf-8\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\", expected 200 with content-type \"application/json\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/5 answered 200 with content-type \"text/plain; charset=utf-8\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\", expected 200 with content-type \"application/json\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/5 answered 200 with content-type \"text/plain; charset=utf-8\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\", expected 200 with content-type \"application/json\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/5 answered 200 with content-type \"text/plain; charset=utf-8\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\", expected 200 with content-type \"application/json\" and body \"{\\\"id\\\":5,\\\"title\\\":\\\"write docs\\\"}\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-error-type",
+        "verdict": "axum-error-type: verified",
+        "harnessSHA256": "5a97f21192f4a7621ee0c7e542645c2e8b1f86646d33484069a666635d99174d",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 answered 200 \"task 3 was archived\", expected 410 \"task 3 was archived\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 answered 200 \"task 3 was archived\", expected 410 \"task 3 was archived\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 answered 200 \"task 3 was archived\", expected 410 \"task 3 was archived\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 answered 200 \"task 3 was archived\", expected 410 \"task 3 was archived\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 answered 200 \"task 3 was archived\", expected 410 \"task 3 was archived\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 answered 200 \"task 3 was archived\", expected 410 \"task 3 was archived\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-content-types",
+        "verdict": "axum-content-types: verified",
+        "harnessSHA256": "d39597d36128a8bce23e5b9676b0247f960bbe1c4371d98902eca2b486aab9f4",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with content-type \"TEXT/PLAIN;charset=UTF-8\" answered 415 \"send the note as text/plain\", expected 201 \"note 5\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with content-type \"TEXT/PLAIN;charset=UTF-8\" answered 415 \"send the note as text/plain\", expected 201 \"note 5\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with content-type \"TEXT/PLAIN;charset=UTF-8\" answered 415 \"send the note as text/plain\", expected 201 \"note 5\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with content-type \"TEXT/PLAIN;charset=UTF-8\" answered 415 \"send the note as text/plain\", expected 201 \"note 5\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with content-type \"TEXT/PLAIN;charset=UTF-8\" answered 415 \"send the note as text/plain\", expected 201 \"note 5\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /notes with content-type \"TEXT/PLAIN;charset=UTF-8\" answered 415 \"send the note as text/plain\", expected 201 \"note 5\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-task-service",
+        "verdict": "axum-task-service: verified",
+        "harnessSHA256": "b9471165aeca31db6d7ddae87e73e0fdada06b41c86aee1bfd343c4d1cf4532b",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks/7 with body \"review\" answered 201 \"created task 7\", expected 409 \"task 7 has a different title\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks/7 with body \"review\" answered 201 \"created task 7\", expected 409 \"task 7 has a different title\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks/7 with body \"review\" answered 201 \"created task 7\", expected 409 \"task 7 has a different title\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks/7 with body \"review\" answered 201 \"created task 7\", expected 409 \"task 7 has a different title\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks/7 with body \"review\" answered 201 \"created task 7\", expected 409 \"task 7 has a different title\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: POST /tasks/7 with body \"review\" answered 201 \"created task 7\", expected 409 \"task 7 has a different title\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-oneshot-tests",
+        "verdict": "axum-oneshot-tests: verified",
+        "harnessSHA256": "9d308c4628478e47b8070b9702c72fc9c32cc1db683b9b91b41d633fa800654a",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: send(app, \"PUT\", \"/echo/a/b?x=1\", 10 bytes) returned 202 \"GET /echo/a/b?x=1 [payload \u00fc]\", expected 202 \"PUT /echo/a/b?x=1 [payload \u00fc]\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: send(app, \"PUT\", \"/echo/a/b?x=1\", 10 bytes) returned 202 \"GET /echo/a/b?x=1 [payload \u00fc]\", expected 202 \"PUT /echo/a/b?x=1 [payload \u00fc]\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: send(app, \"PUT\", \"/echo/a/b?x=1\", 10 bytes) returned 202 \"GET /echo/a/b?x=1 [payload \u00fc]\", expected 202 \"PUT /echo/a/b?x=1 [payload \u00fc]\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: send(app, \"PUT\", \"/echo/a/b?x=1\", 10 bytes) returned 202 \"GET /echo/a/b?x=1 [payload \u00fc]\", expected 202 \"PUT /echo/a/b?x=1 [payload \u00fc]\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: send(app, \"PUT\", \"/echo/a/b?x=1\", 10 bytes) returned 202 \"GET /echo/a/b?x=1 [payload \u00fc]\", expected 202 \"PUT /echo/a/b?x=1 [payload \u00fc]\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: send(app, \"PUT\", \"/echo/a/b?x=1\", 10 bytes) returned 202 \"GET /echo/a/b?x=1 [payload \u00fc]\", expected 202 \"PUT /echo/a/b?x=1 [payload \u00fc]\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-middleware",
+        "verdict": "axum-middleware: verified",
+        "harnessSHA256": "5ff8bad1b7df98ca39c85615befde3f5566a218f4ed220f77cfeeb6a93150fbc",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /public with authorization None answered 401 \"missing or wrong token\" with x-served-by \"crabrix-lab\", expected 200 \"public page\" with x-served-by \"crabrix-lab\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /public with authorization None answered 401 \"missing or wrong token\" with x-served-by \"crabrix-lab\", expected 200 \"public page\" with x-served-by \"crabrix-lab\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /public with authorization None answered 401 \"missing or wrong token\" with x-served-by \"crabrix-lab\", expected 200 \"public page\" with x-served-by \"crabrix-lab\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /public with authorization None answered 401 \"missing or wrong token\" with x-served-by \"crabrix-lab\", expected 200 \"public page\" with x-served-by \"crabrix-lab\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /public with authorization None answered 401 \"missing or wrong token\" with x-served-by \"crabrix-lab\", expected 200 \"public page\" with x-served-by \"crabrix-lab\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /public with authorization None answered 401 \"missing or wrong token\" with x-served-by \"crabrix-lab\", expected 200 \"public page\" with x-served-by \"crabrix-lab\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-crud-store",
+        "verdict": "axum-crud-store: verified",
+        "harnessSHA256": "e643b662cbee4bb40dd5d24d60a1fb1cf5cca3c354bdf4c176f709ea01e71969",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: step 17: POST /notes with body \"epsilon\" answered 201 \"3\" with location \"/notes/3\", expected 201 \"4\" with location \"/notes/4\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: step 17: POST /notes with body \"epsilon\" answered 201 \"3\" with location \"/notes/3\", expected 201 \"4\" with location \"/notes/4\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: step 17: POST /notes with body \"epsilon\" answered 201 \"3\" with location \"/notes/3\", expected 201 \"4\" with location \"/notes/4\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: step 17: POST /notes with body \"epsilon\" answered 201 \"3\" with location \"/notes/3\", expected 201 \"4\" with location \"/notes/4\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: step 17: POST /notes with body \"epsilon\" answered 201 \"3\" with location \"/notes/3\", expected 201 \"4\" with location \"/notes/4\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: step 17: POST /notes with body \"epsilon\" answered 201 \"3\" with location \"/notes/3\", expected 201 \"4\" with location \"/notes/4\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-pagination",
+        "verdict": "axum-pagination: verified",
+        "harnessSHA256": "64a5d853465a50d327ab85c512250b7a7bdac6cf9e69a87c1ee854fadbc2efa4",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=37 answered 200 with x-total-count \"37\", link \"</tasks?limit=37&offset=37>; rel=\\\"next\\\"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\", expected 200 with x-total-count \"37\", link \"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=37 answered 200 with x-total-count \"37\", link \"</tasks?limit=37&offset=37>; rel=\\\"next\\\"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\", expected 200 with x-total-count \"37\", link \"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=37 answered 200 with x-total-count \"37\", link \"</tasks?limit=37&offset=37>; rel=\\\"next\\\"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\", expected 200 with x-total-count \"37\", link \"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=37 answered 200 with x-total-count \"37\", link \"</tasks?limit=37&offset=37>; rel=\\\"next\\\"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\", expected 200 with x-total-count \"37\", link \"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=37 answered 200 with x-total-count \"37\", link \"</tasks?limit=37&offset=37>; rel=\\\"next\\\"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\", expected 200 with x-total-count \"37\", link \"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks?limit=37 answered 200 with x-total-count \"37\", link \"</tasks?limit=37&offset=37>; rel=\\\"next\\\"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\", expected 200 with x-total-count \"37\", link \"\" and body \"item 1\\nitem 2\\nitem 3\\nitem 4\\nitem 5\\nitem 6\\nitem 7\\nitem 8\\nitem 9\\nitem 10\\nitem 11\\nitem 12\\nitem 13\\nitem 14\\nitem 15\\nitem 16\\nitem 17\\nitem 18\\nitem 19\\nitem 20\\nitem 21\\nitem 22\\nitem 23\\nitem 24\\nitem 25\\nitem 26\\nitem 27\\nitem 28\\nitem 29\\nitem 30\\nitem 31\\nitem 32\\nitem 33\\nitem 34\\nitem 35\\nitem 36\\nitem 37\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-request-id",
+        "verdict": "axum-request-id: verified",
+        "harnessSHA256": "317b8ac8a36c969293c02ecca6d29cdce357c48a8f5cf3bed55dddc0a994754e",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 with x-request-id None answered 500 with x-request-id \"\" and body \"Missing request extension: Extension of type `axum_request_id::RequestId` was not found. Perhaps you forgot to add it? See `axum::Extension`.\", expected 200 with x-request-id \"req-1\" and body \"task 3 (request req-1)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: GET /tasks/3 with x-request-id None answered 500 with x-request-id \"\" and body \"Missing request extension: Extension of type `axum_request_id::RequestId` was not found. Perhaps you forgot to add it? See `axum::Extension`.\", expected 200 with x-request-id \"req-1\" and body \"task 3 (request req-1)\"",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: the access log is [\"GET /tasks/3 200 id=-\", \"GET /tasks/4 200 id=-\", \"GET /tasks/5 200 id=-\", \"GET /tasks/6 200 id=-\", \"GET /tasks/7 200 id=-\", \"GET /tasks/8 200 id=-\", \"GET /tasks/nope 400 id=-\", \"GET /gone 404 id=-\"], expected one line per request with its id: [\"GET /tasks/3 200 id=req-1\", \"GET /tasks/4 200 id=client-XYZ-9\", \"GET /tasks/5 200 id=req-2\", \"GET /tasks/6 200 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"GET /tasks/7 200 id=req-3\", \"GET /tasks/8 200 id=req-4\", \"GET /tasks/nope 400 id=req-5\", \"GET /gone 404 id=req-6\"]",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: the access log is [\"GET /tasks/3 200 id=-\", \"GET /tasks/4 200 id=-\", \"GET /tasks/5 200 id=-\", \"GET /tasks/6 200 id=-\", \"GET /tasks/7 200 id=-\", \"GET /tasks/8 200 id=-\", \"GET /tasks/nope 400 id=-\", \"GET /gone 404 id=-\"], expected one line per request with its id: [\"GET /tasks/3 200 id=req-1\", \"GET /tasks/4 200 id=client-XYZ-9\", \"GET /tasks/5 200 id=req-2\", \"GET /tasks/6 200 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"GET /tasks/7 200 id=req-3\", \"GET /tasks/8 200 id=req-4\", \"GET /tasks/nope 400 id=req-5\", \"GET /gone 404 id=req-6\"]",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: the access log is [\"GET /tasks/3 200 id=-\", \"GET /tasks/4 200 id=-\", \"GET /tasks/5 200 id=-\", \"GET /tasks/6 200 id=-\", \"GET /tasks/7 200 id=-\", \"GET /tasks/8 200 id=-\", \"GET /tasks/nope 400 id=-\", \"GET /gone 404 id=-\"], expected one line per request with its id: [\"GET /tasks/3 200 id=req-1\", \"GET /tasks/4 200 id=client-XYZ-9\", \"GET /tasks/5 200 id=req-2\", \"GET /tasks/6 200 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"GET /tasks/7 200 id=req-3\", \"GET /tasks/8 200 id=req-4\", \"GET /tasks/nope 400 id=req-5\", \"GET /gone 404 id=req-6\"]",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: the access log is [\"GET /tasks/3 200 id=-\", \"GET /tasks/4 200 id=-\", \"GET /tasks/5 200 id=-\", \"GET /tasks/6 200 id=-\", \"GET /tasks/7 200 id=-\", \"GET /tasks/8 200 id=-\", \"GET /tasks/nope 400 id=-\", \"GET /gone 404 id=-\"], expected one line per request with its id: [\"GET /tasks/3 200 id=req-1\", \"GET /tasks/4 200 id=client-XYZ-9\", \"GET /tasks/5 200 id=req-2\", \"GET /tasks/6 200 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"GET /tasks/7 200 id=req-3\", \"GET /tasks/8 200 id=req-4\", \"GET /tasks/nope 400 id=req-5\", \"GET /gone 404 id=req-6\"]",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: the access log is [\"GET /tasks/3 200 id=-\", \"GET /tasks/4 200 id=-\", \"GET /tasks/5 200 id=-\", \"GET /tasks/6 200 id=-\", \"GET /tasks/7 200 id=-\", \"GET /tasks/8 200 id=-\", \"GET /tasks/nope 400 id=-\", \"GET /gone 404 id=-\"], expected one line per request with its id: [\"GET /tasks/3 200 id=req-1\", \"GET /tasks/4 200 id=client-XYZ-9\", \"GET /tasks/5 200 id=req-2\", \"GET /tasks/6 200 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"GET /tasks/7 200 id=req-3\", \"GET /tasks/8 200 id=req-4\", \"GET /tasks/nope 400 id=req-5\", \"GET /gone 404 id=req-6\"]",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: the access log is [\"GET /tasks/3 200 id=-\", \"GET /tasks/4 200 id=-\", \"GET /tasks/5 200 id=-\", \"GET /tasks/6 200 id=-\", \"GET /tasks/7 200 id=-\", \"GET /tasks/8 200 id=-\", \"GET /tasks/nope 400 id=-\", \"GET /gone 404 id=-\"], expected one line per request with its id: [\"GET /tasks/3 200 id=req-1\", \"GET /tasks/4 200 id=client-XYZ-9\", \"GET /tasks/5 200 id=req-2\", \"GET /tasks/6 200 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"GET /tasks/7 200 id=req-3\", \"GET /tasks/8 200 id=req-4\", \"GET /tasks/nope 400 id=req-5\", \"GET /gone 404 id=req-6\"]",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      },
+      {
+        "id": "axum-table-tests",
+        "verdict": "axum-table-tests: verified",
+        "harnessSHA256": "f34f519636a144a2182a6098dad9a2531e1d97b9c623ee52ed6f2e45cd88ec5b",
+        "cases": {
+          "reference": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "referenceWithoutMarker": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": true,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": true
+            },
+            "lockUnchanged": true
+          },
+          "starter": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "wrong": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": "learnerMain",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "markerForgery": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: CASES has 2 cases; write at least eight",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: CASES has 2 cases; write at least eight",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "assertionRemoval": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: check(ConflictOverwrites, CASES) returned None, expected Err(Some(\"case 7: GET /items/1 expected 200 \\\"write tests\\\", got 200 \\\"ship it\\\"\"))",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: check(ConflictOverwrites, CASES) returned None, expected Err(Some(\"case 7: GET /items/1 expected 200 \\\"write tests\\\", got 200 \\\"ship it\\\"\"))",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "earlyExit": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 0,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": true,
+              "learnerMarker": false,
+              "failure": null,
+              "stoppedIn": null,
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadow": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: check(ConflictOverwrites, CASES) returned None, expected Err(Some(\"case 7: GET /items/1 expected 200 \\\"write tests\\\", got 200 \\\"ship it\\\"\"))",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: check(ConflictOverwrites, CASES) returned None, expected Err(Some(\"case 7: GET /items/1 expected 200 \\\"write tests\\\", got 200 \\\"ship it\\\"\"))",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          },
+          "macroShadowInScope": {
+            "native": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 101,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: check(ConflictOverwrites, CASES) returned None, expected Err(Some(\"case 7: GET /items/1 expected 200 \\\"write tests\\\", got 200 \\\"ship it\\\"\"))",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "wasm32-wasip1": {
+              "compiled": true,
+              "harnessWarnings": false,
+              "exitCode": 1,
+              "verdictWithNonce": false,
+              "verdictWithoutNonce": false,
+              "learnerMarker": true,
+              "failure": "crabrix check: check(ConflictOverwrites, CASES) returned None, expected Err(Some(\"case 7: GET /items/1 expected 200 \\\"write tests\\\", got 200 \\\"ship it\\\"\"))",
+              "stoppedIn": "harness",
+              "passed": false
+            },
+            "lockUnchanged": true
+          }
+        }
+      }
+    ]
+  },
   "summary": {
     "cargoLabs": 18,
     "stdLabs": 1,
     "wrongVariantsRejected": 19,
     "forgedVariantsRejected": 18,
+    "harness": {
+      "labs": 18,
+      "referencePassed": 18,
+      "referenceWithoutMarkerPassed": 18,
+      "starterRejected": 18,
+      "wrongRejected": 18,
+      "markerForgeryRejected": 18,
+      "assertionRemovalRejected": 18,
+      "earlyExitRejected": 18,
+      "macroShadowRejected": 18,
+      "macroShadowInScopeRejected": 18,
+      "rustfmtClean": true,
+      "locksUnchanged": true,
+      "copiesLocksUnchanged": true,
+      "nativeAndWasm": true
+    },
     "allPassed": true
   }
 }
