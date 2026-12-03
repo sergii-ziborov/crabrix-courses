@@ -6,7 +6,9 @@ Run from anywhere: python3 editorial/tokio_sqlite_axum_20261130/tokio/author.py
 
 The script writes courses/tokio/{course,provenance,terms}.json, units, lessons,
 checks and the Cargo starter projects (starters/<id>.rs becomes
-projects/<id>/src/main.rs). It then renders a lesson-map PNG for every lesson
+projects/<id>/src/main.rs). Every lab check carries its app-private harness
+(cargo-harness-v1): harness/<id>.rs becomes evidence.harness.source with the
+verdict "<id>: verified". It then renders a lesson-map PNG for every lesson
 with the same renderer tools/complete_lesson_illustrations.py uses, so the
 course arrives with its illustrations. Run tools/recompute_digests.py tokio
 afterwards. Existing contentDigest values are kept until that refresh.
@@ -25,7 +27,9 @@ COURSE_ID = "tokio"
 ROOT = REPO / "courses" / COURSE_ID
 SOURCE_SHA = "fa7040cc3c404e3c0bfb1ab67f65e46abf8200fa"
 REVISION = "tokio_sqlite_axum_20261130"
-CONTENT_VERSION = "1.1.0"
+CONTENT_VERSION = "1.2.0"
+MINIMUM_APP_VERSION = "1.2.3"
+CAPABILITIES = ["workflow-terminal-v1", "cargo-harness-v1"]
 
 UNITS = [
     ("tokio-runtime-tasks", "Runtime and Tasks",
@@ -163,6 +167,21 @@ def marker(lid: str) -> str:
     return f"{lid}: ok"
 
 
+def verdict(lid: str) -> str:
+    return f"{lid}: verified"
+
+
+def harness(lid: str) -> dict:
+    """The app-private check (crabrix-poc docs/lesson-cargo-harness.md). The app
+    rewrites its single `println!("<verdict>");` to carry a per-attempt nonce."""
+    source = (HERE / "harness" / f"{lid}.rs").read_text(encoding="utf-8")
+    text = verdict(lid)
+    assert not any(c in text for c in '\n"\\{}'), lid
+    assert source.count(f'println!("{text}");') == 1, lid
+    assert source.startswith("//!") and "\nuse super::*;\n" in source and "\npub fn run() {\n" in source, lid
+    return {"source": source, "verdict": text}
+
+
 def check_rules(lesson: dict) -> None:
     """The stricter rules from tests/ that apply to a normal course."""
     lid = lesson["id"]
@@ -236,6 +255,7 @@ def check_json(lesson: dict) -> dict:
         "expectedOutput": {"kind": "contains", "value": marker(lesson["id"])},
         "requiresSourceChange": True,
         "requiredFiles": ["Cargo.toml", "Cargo.lock", "src/main.rs"],
+        "harness": harness(lesson["id"]),
     }}
 
 
@@ -259,12 +279,14 @@ def main() -> None:
             lessons[lesson["id"]] = lesson
     ordered = [lid for *_, ids in UNITS for lid in ids]
     assert sorted(ordered) == sorted(lessons), set(ordered) ^ set(lessons)
+    labs = sorted(lid for lid, lesson in lessons.items() if lesson["lab"])
+    assert labs == sorted(path.stem for path in (HERE / "harness").glob("*.rs")), labs
     save(ROOT / "course.json", {
         "id": COURSE_ID, "language": "en", "contentVersion": CONTENT_VERSION, "order": 10,
         "level": "ADVANCED", "title": "Tokio in Practice",
         "subtitle": "Why Tokio, bounded queues, shared state, fan-out, shutdown without lost messages, and stuck-task debugging",
         "systemImage": "bolt.horizontal.circle.fill", "theme": "concurrency",
-        "minimumAppVersion": "1.1.8", "requiredCapabilities": ["workflow-terminal-v1"],
+        "minimumAppVersion": MINIMUM_APP_VERSION, "requiredCapabilities": CAPABILITIES,
         "unitIDs": [unit for unit, *_ in UNITS], **keep(ROOT / "course.json", "contentDigest"),
     })
     save(ROOT / "provenance.json", {

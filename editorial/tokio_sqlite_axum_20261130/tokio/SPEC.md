@@ -1,13 +1,21 @@
-# Tokio in Practice — course specification (30 November 2026, revised 1 December 2026)
+# Tokio in Practice — course specification (30 November 2026, revised 3 December 2026)
 
-Course ID `tokio`, content version 1.1.0, editorial revision
+Course ID `tokio`, content version 1.2.0, editorial revision
 `tokio_sqlite_axum_20261130`. Twenty-two lessons in six units, theme
-`concurrency`, order 10. The pack requires Crabrix 1.1.8 and
+`concurrency`, order 10. The pack requires Crabrix 1.2.3,
 `workflow-terminal-v1` (lessons send the learner to the in-app terminal for
-`cargo test`, `cargo tree`, `cargo fmt --check` and `grep`); every other
-capability it needs (`coursepack-v1`, `lesson-illustrations-v1`) is added by the
-packager. No new capability, exercise kind, evidence kind or execution profile is
-introduced.
+`cargo test`, `cargo tree`, `cargo fmt --check` and `grep`) and
+`cargo-harness-v1` (every lab carries an app-private verification harness, see
+"Harness (cargo-harness-v1)"); every other capability it needs (`coursepack-v1`,
+`lesson-illustrations-v1`) is added by the packager. No new exercise kind,
+evidence kind or execution profile is introduced: the `compilerRun` evidence of
+each lab gains the `harness` object that `cargo-harness-v1` defines.
+
+Version 1.2.0 (QA-01) adds that harness to all 20 graded labs, so a lab can no
+longer be passed by printing its success marker or by deleting the learner's own
+assertions. Lesson IDs, lesson texts, starters and reference solutions are
+unchanged; only the checks (and therefore the content digests) changed. Older
+apps keep the 1.1.0 pack.
 
 Version 1.1.0 adds ten lessons (a reading lesson that opens the course and nine
 graded labs) and two units, `tokio-shared-state` and `tokio-patterns`. Every
@@ -139,6 +147,101 @@ Mutants per 1.1.0 lab (each must compile and must not print the success line):
 | `tokio-worker-pool` | receiver lock held while processing; original result `Sender` kept |
 | `tokio-retry-budget` | fatal failures retried; budget ignored; permit returned instead of spent; one attempt too many |
 
+From 1.2.0 the `main` assertions and the success line are what the learner sees,
+not what grades the lab: the harness described next is the authority, and
+`expectedOutput` is kept for display. A learner who deletes their own marker line
+still passes when the harness passes.
+
+## Harness (cargo-harness-v1)
+
+The contract is `crabrix-poc/docs/lesson-cargo-harness.md`. Each lab check has
+
+```json
+"harness": {"source": "<harness/<id>.rs>", "verdict": "<id>: verified"}
+```
+
+inside its `compilerRun` evidence (`requiredFiles` already lists `src/main.rs`).
+For a graded Run the app compiles a private copy of the project: the single
+column-0 `fn main()` of `src/main.rs` becomes `__crabrix_learner_main` under
+`#[allow(dead_code)]`, `mod crabrix_check;` and a new `main` that calls the
+learner's `main` and then `crabrix_check::run()` are appended, and
+`src/crabrix_check.rs` is the harness with its one `println!("<id>: verified");`
+rewritten to carry a fresh 32-hex-digit nonce. The attempt passes only when the
+process succeeds and stdout ends with `"<id>: verified <nonce>\n"`; the learner's
+files are never changed and Test, Check, Build, Debug and the terminal run them
+as they are.
+
+`harness/<id>.rs` (one per lab, 20 files) is a child module of the learner's
+crate:
+
+- It starts with `use super::*;` and exposes `pub fn run()`, which builds its
+  own current-thread runtime and prints the verdict exactly once, as its last
+  statement. It prints nothing else.
+- It checks the behaviour the lesson promises by calling the functions and types
+  the learner implements (for example `drain`, `gather`, `queued` and
+  `close_and_drain`, `send_measured`, `process_all`, `write_batches`, `on_stop`,
+  `fill_batch`, `checksum_cooperatively`, `deposit`, `apply_update`,
+  `Jobs::submit`/`next_job`, `client`, `consume`, `worker`/`run_pool`,
+  `call_with_retry`, `counter_actor`, `produce`/`shutdown`) with its own inputs,
+  channels, consumers, producers and counters. It never reads what the learner's
+  `main` printed or computed, and it does not trust learner constants or the
+  lab's own watchdog helpers: `tokio-runtime-block-on` compares `EXPECTED` with
+  the order it knows, `tokio-measure-backpressure` counts the full-queue waits
+  itself, `tokio-rwlock-config` watches the config with `try_read` every turn
+  while an update runs, `tokio-retry-budget` uses the limit of three attempts
+  from the lesson, not `MAX_ATTEMPTS`. Where the lesson accepts several fixes the
+  harness checks the invariant, not one implementation: "validate first, then
+  write" passes `tokio-rwlock-config`, and both "a `WeakSender` in `Metrics`" and
+  "drop the metrics before waiting" pass `tokio-stuck-task-debugging` (both were
+  run).
+- Every wait that a wrong solution could turn into a hang is bounded: a
+  `bounded(turns, what, future)` helper polls the future once per scheduler turn
+  (`yield_now`) and fails with `crabrix check: <what> was still waiting after
+  <turns> scheduler turns`; spawned tasks are watched with `is_finished` loops.
+  A task that panicked fails with `crabrix check: <what> did not complete`.
+- Failures are `assert!`/`assert_eq!`/`panic!` messages starting with
+  `crabrix check:`; the app shows the first such line. A starter's `todo!()`
+  still fails with its own message.
+- Every macro the harness relies on is called by path (`::std::assert!`,
+  `::std::assert_eq!`, `::std::panic!`, `::std::matches!`, `::std::vec!`,
+  `::std::pin::pin!`), and tokio and std items are imported with `::tokio::` and
+  `::std::` paths, which take precedence over the glob import. A `macro_rules!`
+  defined in the learner's `src/main.rs` is in textual scope inside the child
+  module and would otherwise replace `assert!`: verification showed that a wrong
+  solution redefining `assert!`/`assert_eq!` as no-ops passes a harness that
+  calls them unqualified, and fails these harnesses. The verdict line is the
+  plain `println!` the contract specifies; shadowing it gains nothing, because
+  it runs only after every check passed and the learner cannot know the nonce.
+- It stays inside the device profile: tokio `=1.54.1` with `rt` + `sync` only,
+  the same `Cargo.lock`, no new dependency.
+
+No starter or solution API had to change: every lab already exposes the
+functions the harness needs to check its promise independently.
+
+`verify.py` applies the app's transform exactly (same `fn main()` line rule, same
+appended text, same verdict rewrite, a fresh `secrets.token_hex(16)` nonce for
+each attempt) and records, natively and as `wasm32-wasip1` under the WASI
+runtime, for every lab:
+
+| Category | Variant | Must |
+|---|---|---|
+| `reference` | the reference solution | pass; verdict printed once; marker printed |
+| `referenceWithoutMarker` | the reference with its `<id>: ok` statement deleted | pass |
+| `starter` | the unchanged starter | fail |
+| `mutant` | every mutant listed in `verify.py` | fail |
+| `markerForgery` | the starter and every mutant with `main` reduced to `println!("<id>: ok")` | fail although the marker is printed |
+| `assertionRemoval` | every mutant (the starter for the two labs without mutants, whose starter is the complete buggy program) with each `assert!`/`assert_eq!`/`assert_ne!`/`panic!` statement deleted from `main` | fail |
+| `earlyExit` | the reference whose `main` then prints `<id>: verified` and calls `std::process::exit(0)` | fail although it exits 0 |
+| `macroShadowing` | the last mutant (or the buggy starter) with `main` reduced to the marker and `assert!`/`assert_eq!`/`assert_ne!` redefined as no-op `macro_rules!` | fail although the marker is printed |
+
+Every variant must compile, and `Cargo.lock` must stay byte-identical under
+`--locked`; each harness must be rustfmt-clean and identical to the shipped
+`evidence.harness`. `verification.json` keeps, per lab, a `harness` record with
+every variant's native and wasm outcome (exit code, whether it passed, verdict
+count, whether the marker was printed, the first `crabrix check:` line, the
+stdout tail with the nonce masked) and a top-level `harnessSummary` with counts
+by category and `allPassed`.
+
 ## Measurements
 
 `tokio-why-tokio` quotes two measurements and nothing else.
@@ -207,18 +310,32 @@ tokio 1.54.1 source documentation.
   lesson texts, one module per unit.
 - `starters/<id>.rs` — shipped as `projects/<id>/src/main.rs`.
 - `solutions/<id>.rs` — reference solutions (not shipped).
+- `harness/<id>.rs` — the app-private check of each lab (cargo-harness-v1),
+  shipped inside `checks/<id>.json` as `evidence.harness.source`.
 - `verify.py` → `verification.json`: for every lab, the solution runs natively,
   passes `cargo test`, builds for `wasm32-wasip1` and prints the success line
   under a WASI runtime; the starter compiles but does not print it (native and
   wasm) and fails `cargo test`; every mutant (a plausible wrong solution)
   compiles and does not print it; `Cargo.lock` stays byte-identical under
-  `--locked`; sources are rustfmt-clean. Every lesson's `exampleCode` is compiled
+  `--locked`; sources are rustfmt-clean. Then the harness variants of
+  "Harness (cargo-harness-v1)" run natively and as wasm. `--jobs N` (default 4)
+  verifies N labs at once, each with its own target directory; `--only <id>...`
+  checks some labs and prints instead of writing the report. Every lesson's `exampleCode` is compiled
   and run (device examples natively and as wasm, the desktop example with
   tokio's `full` features).
 - `bench/` — the desktop measurement quoted by `tokio-why-tokio` (see
   Measurements); not part of the CoursePack.
 
 ## Known follow-ups outside this course
+
+- The "Local Cargo profile" paragraph of every lab still says the lesson
+  completes when Run prints `<id>: ok`. With the harness that is true for an
+  honest solution but no longer the whole rule (the hidden check must pass too,
+  and a learner who renames a lab function gets a compile error from
+  `src/crabrix_check.rs`). The lesson texts were left unchanged in 1.2.0; a
+  sentence such as "Crabrix then runs its own check of the lab's functions, so
+  keep their names and signatures" could be added together with the SQLite and
+  Axum courses.
 
 - Hard-coded Academy lesson counts in `tests/test_coursepack.py`,
   `tests/test_editorial_quality.py`, `tests/test_recall_questions.py` and the
