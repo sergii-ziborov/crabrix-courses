@@ -14,7 +14,7 @@ For each Cargo lab, using the exact shipped Cargo.toml and Cargo.lock (--locked)
 Harness (cargo-harness-v1, crabrix-poc docs/lesson-cargo-harness.md): every lab ships an
 app-private check, harness/<id>.rs. This script applies the app's transform exactly
 (`fn main()` renamed to `__crabrix_learner_main` under `#[allow(dead_code)]`,
-`mod crabrix_check;` and a new `main` appended, the check added as src/crabrix_check.rs
+`mod crabrix_check;` inserted before the learner's items and a new `main` appended, the check added as src/crabrix_check.rs
 with its verdict line carrying a fresh 32-hex-digit nonce). An attempt passes only when
 the process succeeds and stdout ends with "<verdict> <nonce>\\n". Natively and as
 wasm32-wasip1 under the WASI runtime, it proves:
@@ -224,8 +224,15 @@ def instrument(main_rs: str, harness: str, verdict_text: str, nonce: str):
         return None
     index = mains[0]
     lines[index] = "#[allow(dead_code)]\n" + f"fn {LEARNER_MAIN}(" + lines[index][len("fn main("):]
+    # The app declares the check before the learner's items (after leading blank
+    # lines, // comments and #![...] attributes), so later macro_rules! cannot reach it.
+    insert_at = 0
+    while insert_at < len(lines) and (not lines[insert_at].strip()
+                                      or lines[insert_at].strip().startswith(("//", "#!["))):
+        insert_at += 1
+    lines.insert(insert_at, "mod crabrix_check;")
     wired = "\n".join(lines) + (
-        "\n\nmod crabrix_check;\n\nfn main() {\n"
+        "\n\nfn main() {\n"
         f"    let _ = {LEARNER_MAIN}();\n    crabrix_check::run();\n}}\n")
     return wired, check
 
