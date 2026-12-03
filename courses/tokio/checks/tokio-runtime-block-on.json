@@ -10,6 +10,10 @@
       "Cargo.lock",
       "src/main.rs"
     ],
-    "requiresSourceChange": true
+    "requiresSourceChange": true,
+    "harness": {
+      "source": "//! Crabrix check for `tokio-runtime-block-on` (cargo-harness-v1).\n//! Runs after the learner's `main` and calls the lab's own items.\nuse super::*;\nuse ::std::sync::Arc;\nuse ::std::sync::atomic::{AtomicBool, Ordering};\nuse ::tokio::runtime::RuntimeFlavor;\nuse ::tokio::task::yield_now;\n\n/// The order a current-thread runtime really produces for `scenario`.\nconst ORDER: [&str; 4] = [\n    \"main: spawned\",\n    \"task: runs\",\n    \"main: resumed\",\n    \"main: joined\",\n];\n\npub fn run() {\n    let runtime = build_runtime();\n    ::std::assert!(\n        ::std::matches!(\n            runtime.handle().runtime_flavor(),\n            RuntimeFlavor::CurrentThread\n        ),\n        \"crabrix check: build_runtime must build a current-thread runtime\"\n    );\n    ::std::assert_eq!(\n        runtime.block_on(async { 7 }),\n        7,\n        \"crabrix check: block_on must return the output of its future\"\n    );\n\n    // On this runtime a spawned task runs only once block_on's future yields.\n    let (before, after) = runtime.block_on(async {\n        let ran = Arc::new(AtomicBool::new(false));\n        let flag = ran.clone();\n        let task = ::tokio::spawn(async move { flag.store(true, Ordering::SeqCst) });\n        let before = ran.load(Ordering::SeqCst);\n        yield_now().await;\n        let after = ran.load(Ordering::SeqCst);\n        let _ = task.await;\n        (before, after)\n    });\n    ::std::assert!(\n        !before && after,\n        \"crabrix check: a spawned task must run only after block_on's future yields\"\n    );\n\n    let trace = Trace::default();\n    let value = runtime.block_on(scenario(trace.clone()));\n    let events = trace.lock().unwrap().clone();\n    ::std::assert_eq!(value, 42, \"crabrix check: scenario must return 42\");\n    ::std::assert_eq!(\n        events,\n        ORDER,\n        \"crabrix check: the scenario logged its events in another order\"\n    );\n    ::std::assert_eq!(\n        EXPECTED,\n        ORDER,\n        \"crabrix check: EXPECTED is not the order the scheduler produces\"\n    );\n    println!(\"tokio-runtime-block-on: verified\");\n}\n",
+      "verdict": "tokio-runtime-block-on: verified"
+    }
   }
 }
