@@ -1,3 +1,14 @@
+## 2026-12-03 — Labs checked by the app, unreachable fixtures, one catalog
+
+- **QA-01:** `tokio` 1.2.0 (20 labs) and `axum` 1.2.0 (18 labs) give each Cargo lab an app-private check (`evidence.harness`). The check runs after the learner's `main` in a copy the app compiles, and prints a verdict that carries a per-attempt nonce. Both packs require `cargo-harness-v1` and app 1.2.3; catalog 30 keeps 1.1.0 next to them for older apps.
+  - `verify.py` proves each of these natively and as wasm32-wasip1, against the app's exact transform:
+    - the reference passes, with or without its own marker line;
+    - the starter, the mutants and wrong solutions fail;
+    - marker forgery, assertion removal, early exit and `macro_rules!` shadowing fail.
+- **QA-02:** `algorithms` 1.0.9 adds fixtures for an unreachable target, which must give `-1`, to Dijkstra, Bellman-Ford and Jump Game II. A solution that leaves `i64::MAX` is now rejected. Five more untested requirements are listed in `editorial/qa02_dijkstra_20261203/`.
+- **CAT-01:** `academy/build_paths.py` adds Tokio to `async-rust`, and Tokio, SQLite and Axum to `rust-backend`, matching the site.
+- **Catalog:** catalog 30 is the public `catalog.v1.json`.
+
 ## 2026-12-01 — Tokio, SQLite and Axum 1.1.0: 30 more lessons
 
 Each of the three courses grows by ten lessons. All lesson IDs are unchanged, so

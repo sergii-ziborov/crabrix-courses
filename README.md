@@ -29,6 +29,10 @@ The [Constellation Generator 1.0.4 verification](https://github.com/sergii-zibor
 
 The corrected Printing Values graphic has an editable SVG source at `artwork/print-formatting.svg`; `courses/basics/media/print-formatting.png` is its packaged raster export.
 
+## Labs checked by the app — 3 December 2026
+
+Tokio 1.2.0 and Axum 1.2.0 give each Cargo lab an app-private check that runs after your `main`; printing the success line or deleting your own assertions no longer completes a lab (Crabrix 1.2.3; older apps keep 1.1.0). The Algorithm Atlas now tests unreachable targets in Dijkstra, Bellman-Ford and Jump Game II. Catalog 30 is public. [Changelog](CHANGELOG.md).
+
 ## Tokio, SQLite and Axum 1.1.0 — 1 December 2026
 
 Thirty more lessons:
